@@ -46,7 +46,7 @@ impl DiscoveryAdvertiser {
         let host_label = format!("{}.local.", sanitize_mdns_label(&cfg.device_name));
         let instance_name = format!(
             "Remo-{}",
-            &cfg.device_id.chars().take(8).collect::<String>()
+            cfg.device_id.chars().take(8).collect::<String>()
         );
         let service = ServiceInfo::new(
             MDNS_SERVICE_TYPE,

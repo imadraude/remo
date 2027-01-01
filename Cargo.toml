@@ -37,6 +37,8 @@ directories = "6.0"
 clap = { version = "4.5", features = ["derive"] }
 rand = "0.9"
 jni = "0.21"
+serde_json = "1.0"
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "json"] }
 
 remo-proto = { path = "crates/remo-proto" }
 remo-crypto = { path = "crates/remo-crypto" }

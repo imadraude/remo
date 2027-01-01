@@ -23,9 +23,21 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
-      - run: sudo apt-get update && sudo apt-get install -y nsis ninja-build lld llvm
+      - run: sudo apt-get update && sudo apt-get install -y nsis ninja-build lld llvm osslsigncode
       - run: cargo install cargo-xwin --locked
-      - run: ./packaging/windows/build_installer.sh
+      - run: |
+          if [ -n "$WINDOWS_CERT_PFX_BASE64" ] && [ -n "$WINDOWS_CERT_PASSWORD" ]; then
+            umask 077
+            printf '%s' "$WINDOWS_CERT_PFX_BASE64" | base64 -d > /tmp/remo-win.pfx
+            export CERT_PFX=/tmp/remo-win.pfx
+            export CERT_PASS="$WINDOWS_CERT_PASSWORD"
+          fi
+          ./packaging/windows/build_installer.sh
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+      - if: always()
+        run: rm -f /tmp/remo-win.pfx
       - uses: actions/upload-artifact@v4
         with:
           name: windows-installer
