@@ -51,15 +51,16 @@ mod imp {
         AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
         DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, LoadIconW, MessageBoxW,
         PostQuitMessage, RegisterClassW, SetForegroundWindow, TrackPopupMenu, TranslateMessage,
-        IDI_APPLICATION, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_YESNO, MF_CHECKED,
-        MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SW_SHOWNORMAL, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
-        WM_APP, WM_COMMAND, WM_DESTROY, WM_RBUTTONUP, WNDCLASSW,
+        IDI_APPLICATION, MB_ICONINFORMATION, MB_ICONQUESTION, MB_ICONSTOP, MB_ICONWARNING, MB_OK,
+        MB_YESNO, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SW_SHOWNORMAL,
+        TPM_BOTTOMALIGN, TPM_LEFTALIGN, WM_APP, WM_COMMAND, WM_DESTROY, WM_RBUTTONUP, WNDCLASSW,
     };
 
     const WM_TRAY_CALLBACK: u32 = WM_APP + 1;
     const CMD_INFO: usize = 1001;
     const CMD_OPEN_DATA: usize = 1002;
     const CMD_TOGGLE_POWER: usize = 1003;
+    const CMD_CHECK_UPDATE: usize = 1005;
     const CMD_EXIT: usize = 1004;
 
     static mut TRAY_CTX: Option<*const TrayContext> = None;
@@ -128,6 +129,7 @@ mod imp {
                     let info_lbl = wide("Статус та LAN IP...");
                     let dir_lbl = wide("Відкрити папку налаштувань");
                     let power_lbl = wide("Дозволити команди живлення (Lock / Сон)");
+                    let upd_lbl = wide("Перевірити оновлення...");
                     let exit_lbl = wide("Вихід");
                     let pwr_flag = if ctx.power_enabled.load(Ordering::Relaxed) {
                         MF_STRING | MF_CHECKED
@@ -137,6 +139,7 @@ mod imp {
                     let _ = AppendMenuW(menu, MF_STRING, CMD_INFO, PCWSTR(info_lbl.as_ptr()));
                     let _ = AppendMenuW(menu, MF_STRING, CMD_OPEN_DATA, PCWSTR(dir_lbl.as_ptr()));
                     let _ = AppendMenuW(menu, pwr_flag, CMD_TOGGLE_POWER, PCWSTR(power_lbl.as_ptr()));
+                    let _ = AppendMenuW(menu, MF_STRING, CMD_CHECK_UPDATE, PCWSTR(upd_lbl.as_ptr()));
                     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
                     let _ = AppendMenuW(menu, MF_STRING, CMD_EXIT, PCWSTR(exit_lbl.as_ptr()));
                     let mut pt = POINT::default();
@@ -160,8 +163,13 @@ mod imp {
                             };
                             let title = wide("Remo Host — Статус");
                             let text = wide(&format!(
-                                "ПК: {}\nLAN IP: {}:{}\nВідбиток (SHA-256): {}...\nКерування живленням: {}\n\nЯкщо автопошук mDNS заблоковано роутером, введіть IP вручну у застосунку Android.",
-                                ctx.device_name, ip, ctx.control_port, ctx.fingerprint_short, pwr
+                                "ПК: {}\nВерсія: v{}\nLAN IP: {}:{}\nВідбиток (SHA-256): {}...\nКерування живленням: {}\n\nЯкщо автопошук mDNS заблоковано роутером, введіть IP вручну у застосунку Android.",
+                                ctx.device_name,
+                                crate::updater::CURRENT_VERSION,
+                                ip,
+                                ctx.control_port,
+                                ctx.fingerprint_short,
+                                pwr
                             ));
                             let _ = MessageBoxW(
                                 Some(hwnd),
@@ -186,6 +194,76 @@ mod imp {
                             let next = !ctx.power_enabled.load(Ordering::Relaxed);
                             ctx.power_enabled.store(next, Ordering::Relaxed);
                             (ctx.on_toggle_power)(next);
+                        }
+                        CMD_CHECK_UPDATE => {
+                            let shutdown = ctx.shutdown.clone();
+                            std::thread::spawn(move || {
+                                let title = wide("Remo Host — Оновлення");
+                                match crate::updater::check_for_update() {
+                                    Ok(None) => {
+                                        let msg = wide(&format!(
+                                            "У вас встановлено останню версію Remo Host (v{}).",
+                                            crate::updater::CURRENT_VERSION
+                                        ));
+                                        unsafe {
+                                            let _ = MessageBoxW(
+                                                None,
+                                                PCWSTR(msg.as_ptr()),
+                                                PCWSTR(title.as_ptr()),
+                                                MB_OK | MB_ICONINFORMATION,
+                                            );
+                                        }
+                                    }
+                                    Ok(Some(info)) => {
+                                        let msg = wide(&format!(
+                                            "Доступна нова версія Remo Host v{} (поточна: v{}).\n\nЗавантажити, перевірити SHA-256 і встановити зараз?",
+                                            info.version,
+                                            crate::updater::CURRENT_VERSION
+                                        ));
+                                        let ans = unsafe {
+                                            MessageBoxW(
+                                                None,
+                                                PCWSTR(msg.as_ptr()),
+                                                PCWSTR(title.as_ptr()),
+                                                MB_YESNO | MB_ICONQUESTION,
+                                            )
+                                        };
+                                        if ans.0 == 6 {
+                                            match crate::updater::download_and_verify(&info)
+                                                .and_then(|p| crate::updater::launch_installer_silent(&p))
+                                            {
+                                                Ok(()) => shutdown.notify_waiters(),
+                                                Err(err) => {
+                                                    let emsg = wide(&format!(
+                                                        "Не вдалося оновити Remo Host:\n{err}"
+                                                    ));
+                                                    unsafe {
+                                                        let _ = MessageBoxW(
+                                                            None,
+                                                            PCWSTR(emsg.as_ptr()),
+                                                            PCWSTR(title.as_ptr()),
+                                                            MB_OK | MB_ICONSTOP,
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Err(err) => {
+                                        let msg = wide(&format!(
+                                            "Помилка перевірки оновлень:\n{err}"
+                                        ));
+                                        unsafe {
+                                            let _ = MessageBoxW(
+                                                None,
+                                                PCWSTR(msg.as_ptr()),
+                                                PCWSTR(title.as_ptr()),
+                                                MB_OK | MB_ICONWARNING,
+                                            );
+                                        }
+                                    }
+                                }
+                            });
                         }
                         CMD_EXIT => {
                             ctx.shutdown.notify_waiters();

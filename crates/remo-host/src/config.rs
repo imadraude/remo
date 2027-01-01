@@ -17,6 +17,7 @@ pub struct HostConfig {
     pub auto_accept_files_from_trusted: bool,
     pub capture_fps: u32,
     pub default_bitrate_kbps: u32,
+    pub check_updates: bool,
 }
 
 impl HostConfig {
@@ -55,6 +56,7 @@ impl HostConfig {
             auto_accept_files_from_trusted: true,
             capture_fps: 60,
             default_bitrate_kbps: 25_000,
+            check_updates: true,
         };
 
         let cfg_path = data_dir.join("host.conf");
@@ -89,6 +91,7 @@ impl HostConfig {
                         "auto_accept_files_from_trusted" => {
                             cfg.auto_accept_files_from_trusted = v == "true" || v == "1"
                         }
+                        "check_updates" => cfg.check_updates = v == "true" || v == "1",
                         "capture_fps" => {
                             if let Ok(f) = v.parse::<u32>() {
                                 cfg.capture_fps = f.clamp(30, 240);
@@ -121,6 +124,7 @@ impl HostConfig {
              file_port={}\n\
              power_control_enabled={}\n\
              auto_accept_files_from_trusted={}\n\
+             check_updates={}\n\
              capture_fps={}\n\
              default_bitrate_kbps={}\n\
              downloads_dir={}\n",
@@ -131,6 +135,7 @@ impl HostConfig {
             self.file_port,
             self.power_control_enabled,
             self.auto_accept_files_from_trusted,
+            self.check_updates,
             self.capture_fps,
             self.default_bitrate_kbps,
             self.downloads_dir.display()

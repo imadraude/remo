@@ -9,6 +9,7 @@ mod encode;
 mod input;
 mod server;
 mod tray;
+mod updater;
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -41,6 +42,9 @@ struct Args {
     /// Видалити задачу підвищеного автозапуску з Task Scheduler.
     #[arg(long)]
     disable_elevated_autostart: bool,
+    /// Перевірити наявність новішого релізу на GitHub Releases і вийти.
+    #[arg(long)]
+    check_update: bool,
 }
 
 fn manage_elevated_autostart(enable: bool) -> Result<(), Box<dyn std::error::Error>> {
@@ -94,6 +98,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.disable_elevated_autostart {
         return manage_elevated_autostart(false);
     }
+    if args.check_update {
+        match updater::check_for_update() {
+            Ok(Some(info)) => {
+                println!(
+                    "Update available: v{} (current: v{})\nDownload: {}\nSHA-256: {}",
+                    info.version,
+                    updater::CURRENT_VERSION,
+                    info.download_url,
+                    info.expected_sha256
+                );
+            }
+            Ok(None) => {
+                println!("Remo Host v{} is up to date.", updater::CURRENT_VERSION);
+            }
+            Err(err) => {
+                eprintln!("Update check failed: {err}");
+                return Err(err.into());
+            }
+        }
+        return Ok(());
+    }
 
     let _instance_guard = match SingleInstanceGuard::acquire() {
         Some(g) => g,
@@ -108,6 +133,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let device_name = cfg.device_name.clone();
     let control_port = cfg.control_port;
     let power_initial = cfg.power_control_enabled;
+    let check_updates_enabled = cfg.check_updates;
 
     let identity = DeviceIdentity::load_or_create(&cfg.data_dir, &cfg.device_name)?;
     let fp_short: String = identity.fingerprint_hex().chars().take(12).collect();
@@ -135,6 +161,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let shutdown = Arc::new(Notify::new());
+    if check_updates_enabled && cfg!(windows) {
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(30));
+            loop {
+                match updater::check_for_update() {
+                    Ok(Some(info)) => {
+                        info!(version = %info.version, "newer Remo Host release available");
+                        companion::show_notification(&remo_proto::control::NotificationEvent {
+                            id: format!("remo-update-{}", info.version),
+                            app_name: "Remo Host".into(),
+                            title: format!("Доступне оновлення v{}", info.version),
+                            body: "Відкрийте меню трею Remo → «Перевірити оновлення...»".into(),
+                            timestamp_unix_ms: 0,
+                            silent: true,
+                        });
+                    }
+                    Ok(None) => {}
+                    Err(err) => {
+                        warn!(error = %err, "background update check failed");
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_secs(24 * 60 * 60));
+            }
+        });
+    }
+
     let state = Arc::new(HostState::new(
         cfg,
         identity,
