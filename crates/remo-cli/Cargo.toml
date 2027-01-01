@@ -1,0 +1,17 @@
+[package]
+name = "remo-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+remo-proto.workspace = true
+remo-crypto.workspace = true
+remo-transport.workspace = true
+clap.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+rustls-pki-types.workspace = true
+rand.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

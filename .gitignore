@@ -1,0 +1,36 @@
+# Rust & Cargo
+/target/
+**/target/
+/dist/
+
+# Android / Gradle
+/android/.gradle/
+/android/**/build/
+/android/local.properties
+/android/app/src/main/jniLibs/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Signing keys & secrets — NEVER commit these!
+*.jks
+*.keystore
+*.pfx
+*.p12
+*.pem
+*.key
+*.crt
+/android/signing.properties
+
+# Runtime config / pairing state
+host.conf
+peers.tsv
+*.part
+
+# IDE / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

@@ -1,0 +1,13 @@
+{
+  "apps": [
+    {
+      "id": "dev.remo.app",
+      "url": "https://github.com/imadraude/remo",
+      "author": "imadraude",
+      "name": "Remo",
+      "preferredApkIndex": 0,
+      "additionalSettings": "{\"apkFilterRegEx\":\"^Remo-android\\\\.apk$\",\"includePrereleases\":false,\"autoApkFilterByArch\":false,\"verifyLatestTag\":false}"
+    }
+  ],
+  "settings": null
+}

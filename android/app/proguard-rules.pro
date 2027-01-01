@@ -1,0 +1,3 @@
+-keep class dev.remo.core.NativeBridge { *; }
+-keep interface dev.remo.core.NativeCallback { *; }
+-keep class dev.remo.core.** { *; }

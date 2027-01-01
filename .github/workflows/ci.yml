@@ -1,0 +1,77 @@
+name: CI & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+jobs:
+  rust-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test -p remo-proto -p remo-crypto -p remo-transport -p remo-client-core
+      - run: cargo run --release -p remo-cli -- pair-demo
+      - run: cargo run --release -p remo-cli -- bench --fps 120 --bitrate-mbps 35 --loss 0.05 --duration-sec 2
+
+  windows-installer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - run: sudo apt-get update && sudo apt-get install -y nsis ninja-build lld llvm
+      - run: cargo install cargo-xwin --locked
+      - run: ./packaging/windows/build_installer.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: dist/Remo-Setup-x64.exe
+
+  android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - run: cargo install cargo-ndk --locked
+      - run: echo "$ANDROID_HOME" && sdkmanager "ndk;28.2.13676358" "platforms;android-35"
+      - run: |
+          if [ -n "${{ secrets.REMO_KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.REMO_KEYSTORE_BASE64 }}" | base64 -d > /tmp/remo.jks
+            export REMO_KEYSTORE_PATH=/tmp/remo.jks
+            export REMO_KEYSTORE_PASSWORD="${{ secrets.REMO_KEYSTORE_PASSWORD }}"
+            export REMO_KEY_ALIAS="${{ secrets.REMO_KEY_ALIAS }}"
+            export REMO_KEY_PASSWORD="${{ secrets.REMO_KEY_PASSWORD }}"
+          fi
+          ./packaging/android/build_apk.sh --bundle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-release
+          path: |
+            dist/Remo-android.apk
+            dist/Remo-android.aab
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [rust-core, windows-installer, android-apk]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            windows-installer/Remo-Setup-x64.exe
+            android-release/Remo-android.apk
+            android-release/Remo-android.aab
+            packaging/android/obtainium-export.json

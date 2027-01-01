@@ -1,0 +1,15 @@
+[package]
+name = "remo-proto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+postcard.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, optional = true }
+
+[features]
+default = ["tokio-io"]
+tokio-io = ["dep:tokio"]

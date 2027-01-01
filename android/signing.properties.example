@@ -1,0 +1,5 @@
+# Copy to android/signing.properties (gitignored!) and fill real values.
+storeFile=/absolute/path/to/remo-release.jks
+storePassword=CHANGE_ME
+keyAlias=remo-release
+keyPassword=CHANGE_ME
