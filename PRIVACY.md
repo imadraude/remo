@@ -11,6 +11,9 @@
 ### What data is collected by the developer?
 **None.** Remo has **no** cloud servers, analytics, ads, telemetry, or third-party trackers.
 
+### Optional Update Check (Windows)
+By default, `remo-host.exe` makes a read-only HTTPS request to GitHub Releases (`api.github.com/repos/imadraude/remo/releases/latest`) once per day to check whether a newer version is available, sending no personal data or identifiers. You can disable this completely by setting `check_updates=false` in `%LOCALAPPDATA%\Remo\host.conf`.
+
 ### What data is processed locally between your devices?
 Strictly directly between your Android device and your paired Windows PC over your LAN (encrypted with TLS 1.3 / ChaCha20-Poly1305):
 - **PC screen video and system audio** — streamed in real time and not saved to disk.
@@ -38,6 +41,9 @@ You can delete all local data and keys at any time by clearing the Android app d
 
 ### Які дані збираються розробником?
 **Жодних.** Remo **не має** хмарних серверів, аналітики, реклами, телеметрії або сторонніх трекерів.
+
+### Опційна перевірка оновлень (Windows)
+За замовчуванням `remo-host.exe` раз на добу виконує read-only HTTPS-запит до GitHub Releases (`api.github.com/repos/imadraude/remo/releases/latest`), щоб перевірити наявність новішої версії, без передачі жодних персональних даних чи ідентифікаторів. Цю перевірку можна повністю вимкнути параметром `check_updates=false` у `%LOCALAPPDATA%\Remo\host.conf`.
 
 ### Які дані обробляються локально між вашими пристроями?
 Виключно напряму між вашим Android-пристроєм та вашим спареним Windows-ПК у локальній мережі (зашифровано TLS 1.3 / ChaCha20-Poly1305):

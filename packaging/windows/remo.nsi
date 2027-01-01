@@ -6,7 +6,7 @@ SetCompressor /SOLID lzma
 
 !define APP_NAME "Remo"
 !define APP_DISPLAY_NAME "Remo Host"
-!define APP_VERSION "0.1.0"
+!define APP_VERSION "0.1.1"
 !define APP_PUBLISHER "Remo Contributors"
 !define APP_EXE "remo-host.exe"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\RemoHost"

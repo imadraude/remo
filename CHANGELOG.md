@@ -6,6 +6,17 @@
 
 All notable changes to **Remo** are documented here following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+### [0.1.1] — 2027-01-01
+
+#### Added
+- **Monogram R** brand icon across Android (`108dp` adaptive icon with radial gradient background and Android 13+ `<monochrome>` layer) and Windows (multi-size `remo.ico` 16–256 px).
+- Built-in **Windows auto-updater** (`crates/remo-host/src/updater.rs`): daily background check with Toast notification, tray menu *Check for updates...*, `--check-update` CLI flag, strict semver + `github.com`/`*.githubusercontent.com` HTTPS allowlist, mandatory SHA-256 verification, and elevated UAC `/S` install (`check_updates=false` in `host.conf` to disable).
+- English `README.md`, Ukrainian `README.uk.md`, and bilingual EN/UK `CHANGELOG.md`, `CONTRIBUTING.md`, `PRIVACY.md`, and `SECURITY.md`.
+- Bilingual Authenticode setup guide (`packaging/windows/AUTHENTICODE.md`) and automatic `generate_release_notes: true` on GitHub Releases.
+
+#### Fixed
+- Windows Authenticode pipeline now signs `dist/remo-host.exe` **before** packing it inside NSIS, signs `dist/Remo-Setup-x64.exe` afterward, verifies signatures via `osslsigncode verify`, and wires optional `WINDOWS_CERT_PFX_BASE64` / `WINDOWS_CERT_PASSWORD` CI secrets with temp-file cleanup.
+
 ### [0.1.0] — 2027-01-01
 
 #### Added
@@ -30,6 +41,17 @@ All notable changes to **Remo** are documented here following [Keep a Changelog]
 ## Українська
 
 Усі помітні зміни у **Remo** документуються тут за стандартом [Keep a Changelog](https://keepachangelog.com/uk/1.1.0/).
+
+### [0.1.1] — 2027-01-01
+
+#### Додано
+- Нова брендова іконка **Monogram R** для Android (`108dp` adaptive icon із радіальним градієнтом та Android 13+ `<monochrome>` шаром) і Windows (багаторозмірний `remo.ico` 16–256 px).
+- Вбудоване **автооновлення Windows** (`crates/remo-host/src/updater.rs`): щоденна фонова перевірка з Toast-сповіщенням, пункт меню трею *«Перевірити оновлення...»*, прапорець `--check-update`, строгий semver і allowlist HTTPS `github.com`/`*.githubusercontent.com`, обов'язкова перевірка SHA-256 і запуск `/S` через UAC `runas` (вимикається через `check_updates=false` у `host.conf`).
+- Англійський `README.md`, український `README.uk.md` та двомовні `CHANGELOG.md`, `CONTRIBUTING.md`, `PRIVACY.md`, `SECURITY.md`.
+- Двомовна інструкція з Authenticode (`packaging/windows/AUTHENTICODE.md`) та `generate_release_notes: true` для GitHub Releases.
+
+#### Виправлено
+- Пайплайн Windows Authenticode тепер підписує `dist/remo-host.exe` **до** пакування в NSIS, потім підписує `dist/Remo-Setup-x64.exe`, перевіряє підписи через `osslsigncode verify` і підтримує опційні секрети CI `WINDOWS_CERT_PFX_BASE64` / `WINDOWS_CERT_PASSWORD` з очищенням тимчасового файлу.
 
 ### [0.1.0] — 2027-01-01
 
