@@ -42,7 +42,7 @@ impl PinnedOrTofuVerifier {
         match &self.mode {
             TlsTrustMode::PairingTofu => Ok(()),
             TlsTrustMode::Pinned(allowed) => {
-                if allowed.iter().any(|expected| *expected == fp) {
+                if allowed.contains(&fp) {
                     Ok(())
                 } else {
                     Err(TlsError::General(format!(

@@ -1,11 +1,9 @@
 //! Універсальний zero-copy апаратний відеоенкодер Windows Media Foundation Async MFT.
 //! Автоматично використовує NVENC (NVIDIA), AMF (AMD) та QSV (Intel) без сторонніх C SDK.
 
-use remo_proto::codec::VideoCodec;
-
 #[cfg(windows)]
 mod imp {
-    use super::*;
+    use remo_proto::codec::VideoCodec;
     use std::ffi::c_void;
     use windows::core::{Interface, GUID};
     use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
@@ -294,13 +292,12 @@ mod imp {
                                 .GetUINT32(&windows::Win32::Media::MediaFoundation::MFSampleExtension_CleanPoint)
                                 .unwrap_or(0)
                                 != 0;
-                            if input_sent {
-                                return Ok(Some(super::super::EncodedPacket {
-                                    data,
-                                    keyframe: is_keyframe,
-                                    timestamp_us,
-                                }));
-                            }
+                            let _ = input_sent;
+                            return Ok(Some(super::super::EncodedPacket {
+                                data,
+                                keyframe: is_keyframe,
+                                timestamp_us,
+                            }));
                         }
                     }
                 }

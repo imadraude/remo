@@ -7,7 +7,7 @@ mod jni_impl {
     use jni::sys::{jboolean, jint, jshort, jstring};
     use jni::{JNIEnv, JavaVM};
     use remo_proto::codec::VideoCodec;
-    use remo_proto::control::{MediaCommand, PowerCommand};
+    use remo_proto::control::{MediaCommand, NotificationEvent, PowerCommand};
     use remo_proto::input::{GamepadState, InputEvent};
 
     use crate::engine::{ClientCallbacks, ClientEngine};
@@ -26,7 +26,13 @@ mod jni_impl {
     impl JniCallbacks {
         fn with_env<F: FnOnce(&mut JNIEnv, &JObject)>(&self, f: F) {
             if let Ok(mut env) = self.jvm.attach_current_thread_as_daemon() {
-                f(&mut env, self.target.as_obj());
+                let _ = env.with_local_frame(16, |env| {
+                    f(env, self.target.as_obj());
+                    if env.exception_check().unwrap_or(false) {
+                        let _ = env.exception_clear();
+                    }
+                    Ok::<_, jni::errors::Error>(())
+                });
             }
         }
     }
@@ -438,6 +444,41 @@ mod jni_impl {
         };
         if let Some(eng) = engine_slot().lock().unwrap().as_ref() {
             eng.send_power(cmd);
+        }
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_dev_remo_core_NativeBridge_nativeSendNotification(
+        mut env: JNIEnv,
+        _class: JClass,
+        app_name: JString,
+        title: JString,
+        body: JString,
+    ) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::time::{SystemTime, UNIX_EPOCH};
+        static NOTIF_SEQ: AtomicU64 = AtomicU64::new(1);
+
+        let app: String = env.get_string(&app_name).map(Into::into).unwrap_or_default();
+        let t: String = env.get_string(&title).map(Into::into).unwrap_or_default();
+        let b: String = env.get_string(&body).map(Into::into).unwrap_or_default();
+        if t.is_empty() && b.is_empty() {
+            return;
+        }
+        let ts_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        let seq = NOTIF_SEQ.fetch_add(1, Ordering::Relaxed);
+        if let Some(eng) = engine_slot().lock().unwrap().as_ref() {
+            eng.send_notification(NotificationEvent {
+                id: format!("android-{ts_ms}-{seq}"),
+                app_name: app,
+                title: t,
+                body: b,
+                timestamp_unix_ms: ts_ms,
+                silent: false,
+            });
         }
     }
 

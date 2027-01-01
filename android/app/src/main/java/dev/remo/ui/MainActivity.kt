@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -47,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import dev.remo.companion.DiscoveredHost
+import dev.remo.companion.NotificationForwarderService
 import dev.remo.companion.RemoDiscovery
 import dev.remo.companion.RemoService
 import dev.remo.core.GamepadBtn
@@ -98,6 +100,18 @@ class MainActivity : ComponentActivity(), NativeCallback {
         }
         discovery.start()
 
+        NotificationForwarderService.onNotificationHook = { pkg, title, text ->
+            if (connectedHost.value != null && isPaired.value) {
+                val appLabel = try {
+                    val ai = packageManager.getApplicationInfo(pkg, 0)
+                    packageManager.getApplicationLabel(ai).toString()
+                } catch (_: Throwable) {
+                    pkg
+                }
+                NativeBridge.nativeSendNotification(appLabel, title, text)
+            }
+        }
+
         handleShareIntent(intent)
 
         setContent {
@@ -134,15 +148,46 @@ class MainActivity : ComponentActivity(), NativeCallback {
         uploadContentUri(uri)
     }
 
+    private fun resolveDisplayName(uri: Uri): String {
+        val raw = try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
+            }
+        } catch (_: Throwable) {
+            null
+        } ?: uri.lastPathSegment?.substringAfterLast('/')
+            ?: "share_${System.currentTimeMillis()}.bin"
+        val cleaned = raw
+            .replace(Regex("[\\\\/:*?\"<>|\\u0000]"), "_")
+            .trim()
+            .trim('.')
+            .take(160)
+        return cleaned.ifEmpty { "share_${System.currentTimeMillis()}.bin" }
+    }
+
+    private fun cleanupOldUploads(uploadsRoot: File) {
+        val cutoff = System.currentTimeMillis() - 60L * 60L * 1000L
+        uploadsRoot.listFiles()?.forEach { entry ->
+            if (entry.lastModified() < cutoff) {
+                entry.deleteRecursively()
+            }
+        }
+    }
+
     private fun uploadContentUri(uri: Uri) {
         try {
-            val temp = File(cacheDir, "share_${System.currentTimeMillis()}.bin")
+            val uploadsRoot = File(cacheDir, "uploads").apply { mkdirs() }
+            cleanupOldUploads(uploadsRoot)
+            val displayName = resolveDisplayName(uri)
+            val slotDir = File(uploadsRoot, UUID.randomUUID().toString()).apply { mkdirs() }
+            val temp = File(slotDir, displayName)
             contentResolver.openInputStream(uri)?.use { input ->
                 temp.outputStream().use { out -> input.copyTo(out) }
             }
             val mime = contentResolver.getType(uri) ?: "application/octet-stream"
             val ok = NativeBridge.nativeSendFile(temp.absolutePath, UUID.randomUUID().toString(), mime)
-            statusMsg.value = if (ok) "Файл відправлено на ПК" else "Спочатку підключіться до ПК"
+            statusMsg.value = if (ok) "Файл «$displayName» відправлено на ПК" else "Спочатку підключіться до ПК"
         } catch (e: Throwable) {
             statusMsg.value = "Помилка файлу: ${e.message}"
         }
@@ -260,6 +305,7 @@ class MainActivity : ComponentActivity(), NativeCallback {
     }
 
     override fun onDestroy() {
+        NotificationForwarderService.onNotificationHook = null
         discovery.stop()
         decoder.stop()
         audio.stop()
@@ -454,10 +500,35 @@ class MainActivity : ComponentActivity(), NativeCallback {
                         })
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                             sv.setOnCapturedPointerListener { _, ev ->
-                                if (ev.action == MotionEvent.ACTION_MOVE) {
-                                    NativeBridge.nativeSendMouseRelative(ev.x.toInt(), ev.y.toInt())
-                                    true
-                                } else false
+                                when (ev.actionMasked) {
+                                    MotionEvent.ACTION_MOVE -> {
+                                        NativeBridge.nativeSendMouseRelative(ev.x.toInt(), ev.y.toInt())
+                                        true
+                                    }
+                                    MotionEvent.ACTION_BUTTON_PRESS,
+                                    MotionEvent.ACTION_BUTTON_RELEASE -> {
+                                        val down = ev.actionMasked == MotionEvent.ACTION_BUTTON_PRESS
+                                        val btn = when (ev.actionButton) {
+                                            MotionEvent.BUTTON_PRIMARY -> MouseBtn.LEFT
+                                            MotionEvent.BUTTON_SECONDARY -> MouseBtn.RIGHT
+                                            MotionEvent.BUTTON_TERTIARY -> MouseBtn.MIDDLE
+                                            else -> 0
+                                        }
+                                        if (btn != 0) {
+                                            NativeBridge.nativeSendMouseButton(btn, down)
+                                            true
+                                        } else false
+                                    }
+                                    MotionEvent.ACTION_SCROLL -> {
+                                        val dx = (ev.getAxisValue(MotionEvent.AXIS_HSCROLL) * 120f).toInt()
+                                        val dy = (ev.getAxisValue(MotionEvent.AXIS_VSCROLL) * 120f).toInt()
+                                        if (dx != 0 || dy != 0) {
+                                            NativeBridge.nativeSendMouseWheel(dx, dy)
+                                            true
+                                        } else false
+                                    }
+                                    else -> false
+                                }
                             }
                         }
                     }

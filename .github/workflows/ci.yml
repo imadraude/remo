@@ -43,16 +43,22 @@ jobs:
         with:
           targets: aarch64-linux-android
       - run: cargo install cargo-ndk --locked
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.9'
       - run: echo "$ANDROID_HOME" && "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "platforms;android-35"
       - run: |
-          if [ -n "${{ secrets.REMO_KEYSTORE_BASE64 }}" ]; then
-            echo "${{ secrets.REMO_KEYSTORE_BASE64 }}" | base64 -d > /tmp/remo.jks
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          if [ -n "$REMO_KEYSTORE_BASE64" ]; then
+            printf '%s' "$REMO_KEYSTORE_BASE64" | base64 -d > /tmp/remo.jks
             export REMO_KEYSTORE_PATH=/tmp/remo.jks
-            export REMO_KEYSTORE_PASSWORD="${{ secrets.REMO_KEYSTORE_PASSWORD }}"
-            export REMO_KEY_ALIAS="${{ secrets.REMO_KEY_ALIAS }}"
-            export REMO_KEY_PASSWORD="${{ secrets.REMO_KEY_PASSWORD }}"
           fi
           ./packaging/android/build_apk.sh --bundle
+        env:
+          REMO_KEYSTORE_BASE64: ${{ secrets.REMO_KEYSTORE_BASE64 }}
+          REMO_KEYSTORE_PASSWORD: ${{ secrets.REMO_KEYSTORE_PASSWORD }}
+          REMO_KEY_ALIAS: ${{ secrets.REMO_KEY_ALIAS }}
+          REMO_KEY_PASSWORD: ${{ secrets.REMO_KEY_PASSWORD }}
       - uses: actions/upload-artifact@v4
         with:
           name: android-release
@@ -67,9 +73,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
       - uses: softprops/action-gh-release@v2
         with:
+          fail_on_unmatched_files: true
           files: |
             windows-installer/Remo-Setup-x64.exe
             android-release/Remo-android.apk
