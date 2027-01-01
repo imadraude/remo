@@ -12,7 +12,8 @@ use remo_crypto::{
 use remo_proto::adpcm::decode_stereo_block;
 use remo_proto::codec::{ClientCapabilities, StreamConfig, VideoCodec};
 use remo_proto::control::{
-    read_control_frame, write_control_frame, ControlMessage, FileOffer, MediaCommand, PowerCommand,
+    read_control_frame, write_control_frame, ControlMessage, FileOffer, MediaCommand,
+    NotificationEvent, PowerCommand,
 };
 use remo_proto::input::{FeedbackEvent, GamepadState, InputEvent, InputPacket};
 use remo_proto::udp::{ChannelType, UdpHeader};
@@ -349,6 +350,7 @@ impl ClientEngine {
         });
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn start_stream(
         &mut self,
         display_index: u32,
@@ -418,6 +420,12 @@ impl ClientEngine {
     pub fn send_power(&self, cmd: PowerCommand) {
         if let Some(tx) = &self.ctl_tx {
             let _ = tx.try_send(ControlMessage::PowerCommand(cmd));
+        }
+    }
+
+    pub fn send_notification(&self, ev: NotificationEvent) {
+        if let Some(tx) = &self.ctl_tx {
+            let _ = tx.try_send(ControlMessage::Notification(ev));
         }
     }
 

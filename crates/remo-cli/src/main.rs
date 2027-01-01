@@ -136,22 +136,19 @@ async fn run_bench(
 
         // Читаємо всі доставлені пакети для поточного кадру (з коротким таймаутом).
         let mut frame_ok = false;
-        loop {
-            match tokio::time::timeout(Duration::from_millis(2), rx_sock.recv_from(&mut recv_buf)).await {
-                Ok(Ok((n, _))) => {
-                    let hdr = rx_cipher.open(&recv_buf[..n], &mut plain)?;
-                    let (maybe_frame, need_idr) =
-                        reassembler.push_shard(&hdr, &plain, Instant::now());
-                    if need_idr {
-                        idr_requests += 1;
-                    }
-                    if let Some(frame) = maybe_frame {
-                        assert_eq!(frame.data, frame_data, "corrupted frame after FEC!");
-                        latencies_us.push(t0.elapsed().as_micros() as u64);
-                        frame_ok = true;
-                    }
-                }
-                _ => break,
+        while let Ok(Ok((n, _))) =
+            tokio::time::timeout(Duration::from_millis(2), rx_sock.recv_from(&mut recv_buf)).await
+        {
+            let hdr = rx_cipher.open(&recv_buf[..n], &mut plain)?;
+            let (maybe_frame, need_idr) =
+                reassembler.push_shard(&hdr, &plain, Instant::now());
+            if need_idr {
+                idr_requests += 1;
+            }
+            if let Some(frame) = maybe_frame {
+                assert_eq!(frame.data, frame_data, "corrupted frame after FEC!");
+                latencies_us.push(t0.elapsed().as_micros() as u64);
+                frame_ok = true;
             }
         }
         let _ = frame_ok;

@@ -307,14 +307,12 @@ impl FrameReassembler {
             }
 
             let mut frame_data = Vec::with_capacity(frame_len);
-            for i in 0..pf.data_shards {
-                if let Some(shard) = &pf.shards[i] {
-                    let remaining = frame_len - frame_data.len();
-                    let take = remaining.min(shard.len() - 4);
-                    frame_data.extend_from_slice(&shard[4..4 + take]);
-                    if frame_data.len() == frame_len {
-                        break;
-                    }
+            for shard in pf.shards.iter().take(pf.data_shards).flatten() {
+                let remaining = frame_len - frame_data.len();
+                let take = remaining.min(shard.len() - 4);
+                frame_data.extend_from_slice(&shard[4..4 + take]);
+                if frame_data.len() == frame_len {
+                    break;
                 }
             }
 

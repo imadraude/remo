@@ -58,6 +58,7 @@ object NativeBridge {
     external fun nativeSendClipboard(text: String)
     external fun nativeSendMediaCommand(cmdId: Int, volumePct: Int)
     external fun nativeSendPowerCommand(cmdId: Int)
+    external fun nativeSendNotification(appName: String, title: String, body: String)
     external fun nativeSendFile(filePath: String, transferId: String, mimeType: String): Boolean
 }
 
