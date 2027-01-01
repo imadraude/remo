@@ -32,6 +32,8 @@ Full Unicode **NSIS** installer (Ukrainian + English UI):
 - Creates Windows Firewall rules (`Private`/`Domain` profiles).
 - Adds optional autostart on Windows sign-in, Start Menu / desktop shortcuts, and an entry in **Settings → Apps**.
 - Checks for the **ViGEmBus** v1.22.0 driver (for Xbox 360 gamepad emulation; automatically installs `ViGEmBus_1.22.0_x64_x86_arm64.exe` if placed next to the installer).
+- Includes a built-in **GitHub Releases auto-updater** with SHA-256 verification (daily Toast check, tray menu **Check for updates...**, `--check-update` CLI flag; disable via `check_updates=false` in `%LOCALAPPDATA%\Remo\host.conf`).
+- Supports Authenticode signing in CI — see [`packaging/windows/AUTHENTICODE.md`](packaging/windows/AUTHENTICODE.md).
 - The uninstaller stops the process, removes Firewall rules and autostart entries, and asks whether to delete pairing keys in `%LOCALAPPDATA%\Remo`.
 
 Build:

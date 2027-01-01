@@ -1292,7 +1292,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "remo-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "rand",
@@ -1308,7 +1308,7 @@ dependencies = [
 
 [[package]]
 name = "remo-client-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hex",
  "jni",
@@ -1326,7 +1326,7 @@ dependencies = [
 
 [[package]]
 name = "remo-crypto"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chacha20poly1305",
  "hex",
@@ -1345,7 +1345,7 @@ dependencies = [
 
 [[package]]
 name = "remo-host"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "directories",
@@ -1374,7 +1374,7 @@ dependencies = [
 
 [[package]]
 name = "remo-proto"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "postcard",
  "serde",
@@ -1384,7 +1384,7 @@ dependencies = [
 
 [[package]]
 name = "remo-transport"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hex",
  "reed-solomon-erasure",
