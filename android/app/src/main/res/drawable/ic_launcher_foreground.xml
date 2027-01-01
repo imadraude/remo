@@ -1,18 +1,112 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- 1. Right curved bowl (cyan), sweeping behind top arch and diagonal leg -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M28,34h52a4,4 0 0,1 4,4v28a4,4 0 0,1 -4,4H28a4,4 0 0,1 -4,-4V38a4,4 0 0,1 4,-4z"
-        android:strokeWidth="5"
-        android:strokeColor="#38BDF8" />
+        android:pathData="M 60.2 38.2 C 70.8 43.2, 69.8 54.2, 58.6 58.8 L 44.5 64.2"
+        android:strokeWidth="11.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="70"
+                android:startY="38"
+                android:endX="44"
+                android:endY="66">
+                <item android:offset="0" android:color="#FF1DA6F0" />
+                <item android:offset="0.55" android:color="#FF38BDF8" />
+                <item android:offset="1" android:color="#FF22D3EE" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 2. Top arch (emerald), overlapping upper shoulder of bowl -->
     <path
-        android:fillColor="#38BDF8"
-        android:pathData="M50,70h8v7h11v5H39v-5h11z" />
+        android:fillColor="#00000000"
+        android:pathData="M 48.0 36.2 C 53.2 35.0, 58.2 36.6, 61.6 39.2"
+        android:strokeColor="#064E3B"
+        android:strokeAlpha="0.22"
+        android:strokeWidth="12.6"
+        android:strokeLineCap="butt"
+        android:strokeLineJoin="round" />
     <path
-        android:fillColor="#34D399"
-        android:pathData="M56,42L45,54h8l-2,10 12,-13h-8z" />
+        android:fillColor="#00000000"
+        android:pathData="M 42.5 44.2 C 42.5 34.4, 54.0 34.2, 61.6 39.2"
+        android:strokeWidth="11.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="38"
+                android:startY="36"
+                android:endX="66"
+                android:endY="44">
+                <item android:offset="0" android:color="#FF3FE6A8" />
+                <item android:offset="1" android:color="#FF12C48A" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 3. Diagonal leg (emerald), sweeping down-right from stem -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M 46.8 58.1 L 60.5 66.0"
+        android:strokeColor="#064E3B"
+        android:strokeAlpha="0.22"
+        android:strokeWidth="12.4"
+        android:strokeLineCap="butt"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M 43.6 56.2 L 66.2 69.4"
+        android:strokeWidth="11.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="42"
+                android:startY="55"
+                android:endX="70"
+                android:endY="72">
+                <item android:offset="0" android:color="#FF12B881" />
+                <item android:offset="1" android:color="#FF3FE6A8" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 4. Vertical stem (cyan) cleanly in front on the left -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M 42.5 44.8 L 42.5 69.4"
+        android:strokeColor="#082F49"
+        android:strokeAlpha="0.20"
+        android:strokeWidth="12.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M 42.5 44.8 L 42.5 69.4"
+        android:strokeWidth="11.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="42"
+                android:startY="40"
+                android:endX="42"
+                android:endY="74">
+                <item android:offset="0" android:color="#FF48C9FF" />
+                <item android:offset="1" android:color="#FF1B9CE8" />
+            </gradient>
+        </aapt:attr>
+    </path>
 </vector>
