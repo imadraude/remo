@@ -11,8 +11,8 @@ fi
 
 mkdir -p "$DIST_DIR" "$JNILIBS_DIR"
 
-export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-/opt/android-sdk/ndk/28.2.13676358}"
 export ANDROID_HOME="${ANDROID_HOME:-/opt/android-sdk}"
+export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/28.2.13676358}"
 # Обов'язкове вирівнювання 16 КБ сторінок пам'яті для Android 15/16 та Google Play.
 export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384"
 

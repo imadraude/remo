@@ -26,7 +26,13 @@ mod jni_impl {
     impl JniCallbacks {
         fn with_env<F: FnOnce(&mut JNIEnv, &JObject)>(&self, f: F) {
             if let Ok(mut env) = self.jvm.attach_current_thread_as_daemon() {
-                f(&mut env, self.target.as_obj());
+                let _ = env.with_local_frame(16, |env| {
+                    f(env, self.target.as_obj());
+                    if env.exception_check().unwrap_or(false) {
+                        let _ = env.exception_clear();
+                    }
+                    Ok::<_, jni::errors::Error>(())
+                });
             }
         }
     }

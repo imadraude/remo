@@ -15,17 +15,6 @@ pub fn apply_clipboard_text(text: &str) -> bool {
     }
 }
 
-pub fn read_clipboard_text() -> Option<String> {
-    #[cfg(windows)]
-    {
-        win::get_clipboard_utf16()
-    }
-    #[cfg(not(windows))]
-    {
-        None
-    }
-}
-
 pub fn handle_media_command(cmd: MediaCommand) {
     #[cfg(windows)]
     win::execute_media_command(cmd);
@@ -69,7 +58,7 @@ mod win {
     use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
     use windows::Win32::System::DataExchange::{
-        CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
     };
     use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
     use windows::Win32::System::Power::SetSuspendState;
@@ -108,30 +97,6 @@ mod win {
             let ok = SetClipboardData(CF_UNICODETEXT, Some(HANDLE(mem.0))).is_ok();
             let _ = CloseClipboard();
             ok
-        }
-    }
-
-    pub fn get_clipboard_utf16() -> Option<String> {
-        unsafe {
-            if OpenClipboard(None).is_err() {
-                return None;
-            }
-            let handle = GetClipboardData(CF_UNICODETEXT).ok()?;
-            let mem = HGLOBAL(handle.0);
-            let ptr = GlobalLock(mem) as *const u16;
-            if ptr.is_null() {
-                let _ = CloseClipboard();
-                return None;
-            }
-            let mut len = 0usize;
-            while *ptr.add(len) != 0 && len < 256 * 1024 {
-                len += 1;
-            }
-            let slice = std::slice::from_raw_parts(ptr, len);
-            let text = String::from_utf16_lossy(slice);
-            let _ = GlobalUnlock(mem);
-            let _ = CloseClipboard();
-            Some(text)
         }
     }
 

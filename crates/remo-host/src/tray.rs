@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::Notify;
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub struct TrayContext {
     pub shutdown: Arc<Notify>,
     pub device_name: String,

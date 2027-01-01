@@ -68,7 +68,7 @@ impl VideoPacketizer {
     /// Обчислює оптимальну кількість parity-шардів (мінімум 1 для малих кадрів).
     pub fn parity_count_for(&self, data_shards: usize) -> usize {
         let pct = self.fec_percent as usize;
-        let calc = (data_shards * pct + 99) / 100;
+        let calc = (data_shards * pct).div_ceil(100);
         let max_allowed = (255 - data_shards).min(MAX_PARITY_SHARDS);
         calc.max(1).min(max_allowed)
     }
@@ -93,7 +93,7 @@ impl VideoPacketizer {
         let frame_id = self.next_frame_id;
         self.next_frame_id = self.next_frame_id.wrapping_add(1);
 
-        let data_shards = (frame_bytes.len() + DATA_SHARD_BYTES - 1) / DATA_SHARD_BYTES;
+        let data_shards = frame_bytes.len().div_ceil(DATA_SHARD_BYTES);
         let parity_shards = self.parity_count_for(data_shards);
         let total_shards = data_shards + parity_shards;
 

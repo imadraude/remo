@@ -103,7 +103,7 @@ pub fn encode_stereo_block(pcm_interleaved: &[i16], out: &mut Vec<u8>) {
     out.push(right.step_index as u8);
     out.push(0);
 
-    for chunk in pcm_interleaved[2..frames * 2].chunks_exact(2) {
+    for chunk in pcm_interleaved[2..frames * 2].as_chunks::<2>().0 {
         let ln = left.encode_sample(chunk[0]);
         let rn = right.encode_sample(chunk[1]);
         out.push((rn << 4) | (ln & 0x0F));

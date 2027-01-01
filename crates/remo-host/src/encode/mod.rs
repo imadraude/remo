@@ -3,6 +3,7 @@ pub mod mft;
 
 use remo_proto::codec::VideoCodec;
 
+#[cfg(windows)]
 #[derive(Clone, Debug)]
 pub struct EncodedPacket {
     pub data: Vec<u8>,

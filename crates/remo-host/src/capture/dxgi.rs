@@ -1,10 +1,8 @@
 //! Zero-copy захоплення екрана Windows 10/11 через DXGI Desktop Duplication.
 
-use remo_proto::codec::DisplayInfo;
-
 #[cfg(windows)]
 mod imp {
-    use super::*;
+    use remo_proto::codec::DisplayInfo;
     use std::time::Instant;
     use windows::core::Interface;
     use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
@@ -99,6 +97,23 @@ mod imp {
                     Err(e) if e.code() == DXGI_ERROR_ACCESS_LOST => {
                         // Переініціалізація при UAC, Alt+Tab, зміні роздільності чи exclusive fullscreen.
                         let (dup, w, h) = create_duplication(&self.device, self.output_index)?;
+                        if w != self.width || h != self.height {
+                            let desc = D3D11_TEXTURE2D_DESC {
+                                Width: w,
+                                Height: h,
+                                MipLevels: 1,
+                                ArraySize: 1,
+                                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                                Usage: D3D11_USAGE_DEFAULT,
+                                BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
+                                CPUAccessFlags: 0,
+                                MiscFlags: 0,
+                            };
+                            let mut staging_gpu = None;
+                            self.device.CreateTexture2D(&desc, None, Some(&mut staging_gpu))?;
+                            self.staging_gpu = staging_gpu.unwrap();
+                        }
                         self.duplication = dup;
                         self.width = w;
                         self.height = h;

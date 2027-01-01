@@ -12,13 +12,6 @@ pub struct CapturedFrame {
     pub timestamp_us: u64,
 }
 
-#[cfg(not(windows))]
-pub struct CapturedFrame {
-    pub width: u32,
-    pub height: u32,
-    pub timestamp_us: u64,
-}
-
 pub fn enumerate_displays() -> Vec<DisplayInfo> {
     #[cfg(windows)]
     {

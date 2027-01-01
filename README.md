@@ -9,7 +9,7 @@
   - `crates/remo-crypto` — Ed25519 self-signed сертифікати, **mTLS 1.3** (TOFU під час первинного спарювання + strict pinned SHA-256 fingerprint), **6-значний SAS PIN** через HKDF-SHA256, **ChaCha20-Poly1305 AEAD** із per-channel `ReplayWindow`.
   - `crates/remo-transport` — MTU-безпечна фрагментація (`≤ 1200 Б`), адаптивний **Reed-Solomon FEC** (`10–35%`), coalescer відносних рухів миші, **InputWatchdog** (автоматично відпускає всі затиснуті клавіші/кнопки/стіки через 500 мс тиші), потокова передача файлів із перевіркою SHA-256.
   - `crates/remo-host` — Windows 10/11 демон: **DXGI Desktop Duplication** (zero-copy VRAM), **D3D11 Video Processor** (`BGRA8 → NV12` у VRAM), **Media Foundation Async Hardware MFT** (`NVENC / AMF / QSV`), **WASAPI Loopback**, **SendInput** (`MOUSEEVENTF_MOVE` + PS/2 Set 1 `KEYEVENTF_SCANCODE`), **ViGEmBus** (віртуальний Xbox 360 + rumble), легкий Win32 tray і KDE Connect-функції (буфер обміну, файли, медіаклавіші, гучність, Toast-сповіщення, живлення).
-  - `crates/remo-client-core` — спільне клієнтське Rust-ядро з Android JNI (`libremo_core.so`).
+  - `crates/remo-client-core` — спільне клієнтське Rust-ядро з Android JNI (`libremo_client_core.so`).
   - `crates/remo-cli` — кросплатформений діагностичний CLI-бенчмарк (loopback UDP+AEAD+FEC із симуляцією втрат пакетів) та тест mTLS/SAS.
 - **Android-клієнт (`android/`):** Kotlin + Jetpack Compose (Material 3, `minSdk 29`), апаратний **`MediaCodec` (`KEY_LOW_LATENCY`) → `SurfaceView`**, **`AudioTrack` (`PERFORMANCE_MODE_LOW_LATENCY`)**, `NsdManager` mDNS, `PointerCapture` для зовнішньої миші, прокидання фізичних геймпадів, сенсорний Xbox-оверлей, `NotificationListenerService`, прийом `Share`-інтентів.
 

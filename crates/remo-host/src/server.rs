@@ -14,9 +14,9 @@ use remo_proto::control::{read_control_frame, write_control_frame, ControlMessag
 use remo_proto::input::{FeedbackEvent, InputEvent, InputPacket};
 use remo_proto::udp::{ChannelType, UdpHeader};
 use remo_proto::PROTOCOL_VERSION;
-use remo_transport::{
-    receive_file_stream, InputWatchdog, LossEstimator, VideoPacketizer,
-};
+use remo_transport::{receive_file_stream, InputWatchdog, LossEstimator};
+#[cfg(windows)]
+use remo_transport::VideoPacketizer;
 use rand::Rng;
 use sha2::{Digest, Sha256};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
@@ -27,7 +27,6 @@ use tracing::{error, info, warn};
 use crate::capture::enumerate_displays;
 use crate::companion;
 use crate::config::HostConfig;
-use crate::encode::probe_hw_encoders;
 use crate::input::{send_input, vigem};
 use crate::tray;
 
@@ -600,6 +599,7 @@ fn start_media_session(
         gamepad.release_all();
     });
 
+    #[cfg(windows)]
     let audio_enabled = config.audio_enabled;
 
     // Потік відеозахвату + апаратного кодування (DXGI → D3D11 NV12 → MF Async MFT → FEC → AEAD → UDP).
@@ -827,9 +827,4 @@ fn run_windows_audio_thread(
             }
         }
     }
-}
-
-#[allow(dead_code)]
-fn _keep_probe_used() {
-    let _ = probe_hw_encoders;
 }

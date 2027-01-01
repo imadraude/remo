@@ -422,6 +422,7 @@ impl ClientEngine {
     }
 
     pub fn offer_file(&self, file_path: PathBuf, transfer_id: String, mime_type: String) -> Result<(), String> {
+        use std::io::Read;
         let Some(tx) = &self.ctl_tx else {
             return Err("not connected".into());
         };
@@ -431,8 +432,17 @@ impl ClientEngine {
             .and_then(|s| s.to_str())
             .unwrap_or("file.bin")
             .to_string();
-        let data = std::fs::read(&file_path).map_err(|e| e.to_string())?;
-        let sha256_hex = hex::encode(Sha256::digest(&data));
+        let mut file = std::fs::File::open(&file_path).map_err(|e| e.to_string())?;
+        let mut hasher = Sha256::new();
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            let n = file.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+        let sha256_hex = hex::encode(hasher.finalize());
         let pf = self.pending_file_path.clone();
         let tid_copy = transfer_id.clone();
         self.rt.block_on(async move {
