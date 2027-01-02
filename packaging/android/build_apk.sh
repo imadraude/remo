@@ -21,7 +21,7 @@ cd "$ROOT_DIR"
 cargo ndk \
   -t arm64-v8a \
   -o "$JNILIBS_DIR" \
-  build --release --features android -p remo-client-core
+  build --locked --release --features android -p remo-client-core
 
 echo "==> [2/2] Building installable Android APK (assembleRelease)..."
 cd "$ROOT_DIR/android"

@@ -18,6 +18,10 @@ mod jni_impl {
         ENGINE.get_or_init(|| Mutex::new(None))
     }
 
+    fn lock_engine() -> std::sync::MutexGuard<'static, Option<ClientEngine>> {
+        engine_slot().lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     struct JniCallbacks {
         jvm: JavaVM,
         target: GlobalRef,
@@ -25,14 +29,65 @@ mod jni_impl {
 
     impl JniCallbacks {
         fn with_env<F: FnOnce(&mut JNIEnv, &JObject)>(&self, f: F) {
-            if let Ok(mut env) = self.jvm.attach_current_thread_as_daemon() {
-                let _ = env.with_local_frame(16, |env| {
-                    f(env, self.target.as_obj());
-                    if env.exception_check().unwrap_or(false) {
-                        let _ = env.exception_clear();
+            match self.jvm.attach_current_thread_as_daemon() {
+                Ok(mut env) => {
+                    let frame_res = env.with_local_frame(16, |env| {
+                        f(env, self.target.as_obj());
+                        if env.exception_check().unwrap_or(false) {
+                            let detail = env
+                                .exception_occurred()
+                                .ok()
+                                .and_then(|exc| {
+                                    let _ = env.exception_clear();
+                                    let s = env
+                                        .call_method(&exc, "toString", "()Ljava/lang/String;", &[])
+                                        .and_then(|v| v.l())
+                                        .ok()
+                                        .and_then(|obj| {
+                                            let jstr = JString::from(obj);
+                                            env.get_string(&jstr).ok().map(String::from)
+                                        });
+                                    if env.exception_check().unwrap_or(false) {
+                                        let _ = env.exception_clear();
+                                    }
+                                    s
+                                })
+                                .unwrap_or_else(|| "unknown Java exception".into());
+                            crate::engine::log_platform(
+                                true,
+                                "RemoJni",
+                                &format!("Cleared Java exception during JNI callback: {detail}"),
+                            );
+                        }
+                        Ok::<_, jni::errors::Error>(())
+                    });
+                    if let Err(e) = frame_res {
+                        crate::engine::log_platform(
+                            true,
+                            "RemoJni",
+                            &format!("JNI local frame failed: {e}"),
+                        );
                     }
-                    Ok::<_, jni::errors::Error>(())
-                });
+                }
+                Err(e) => {
+                    crate::engine::log_platform(
+                        true,
+                        "RemoJni",
+                        &format!("attach_current_thread_as_daemon failed: {e}"),
+                    );
+                }
+            }
+        }
+
+        fn log_if_non_java_err<T>(method: &str, res: jni::errors::Result<T>) {
+            if let Err(e) = res {
+                if !matches!(e, jni::errors::Error::JavaException) {
+                    crate::engine::log_platform(
+                        true,
+                        "RemoJni",
+                        &format!("JNI call_method {method} failed: {e}"),
+                    );
+                }
             }
         }
     }
@@ -87,7 +142,7 @@ mod jni_impl {
         fn on_stream_ready(&self, codec: String, width: u32, height: u32, fps: u32) {
             self.with_env(|env, obj| {
                 if let Ok(c) = env.new_string(codec) {
-                    let _ = env.call_method(
+                    let res = env.call_method(
                         obj,
                         "onStreamReady",
                         "(Ljava/lang/String;III)V",
@@ -98,6 +153,7 @@ mod jni_impl {
                             JValue::Int(fps as i32),
                         ],
                     );
+                    Self::log_if_non_java_err("onStreamReady", res);
                 }
             });
         }
@@ -105,7 +161,7 @@ mod jni_impl {
         fn on_video_frame(&self, data: &[u8], keyframe: bool) {
             self.with_env(|env, obj| {
                 if let Ok(arr) = env.byte_array_from_slice(data) {
-                    let _ = env.call_method(
+                    let res = env.call_method(
                         obj,
                         "onVideoFrame",
                         "([BZ)V",
@@ -114,6 +170,7 @@ mod jni_impl {
                             JValue::Bool(if keyframe { 1 } else { 0 }),
                         ],
                     );
+                    Self::log_if_non_java_err("onVideoFrame", res);
                 }
             });
         }
@@ -154,9 +211,9 @@ mod jni_impl {
                     "onStats",
                     "(III)V",
                     &[
-                        JValue::Int(rtt_ms as i32),
-                        JValue::Int(fec_recovered as i32),
-                        JValue::Int(dropped as i32),
+                        JValue::Int(rtt_ms.min(i32::MAX as u32) as i32),
+                        JValue::Int(fec_recovered.min(i32::MAX as u32) as i32),
+                        JValue::Int(dropped.min(i32::MAX as u32) as i32),
                     ],
                 );
             });
@@ -175,15 +232,33 @@ mod jni_impl {
             });
         }
 
+        fn on_file_done(&self, transfer_id: String, ok: bool, message: String) {
+            self.with_env(|env, obj| {
+                if let (Ok(tid), Ok(msg)) = (env.new_string(transfer_id), env.new_string(message)) {
+                    let _ = env.call_method(
+                        obj,
+                        "onFileDone",
+                        "(Ljava/lang/String;ZLjava/lang/String;)V",
+                        &[
+                            JValue::Object(&tid.into()),
+                            JValue::Bool(if ok { 1 } else { 0 }),
+                            JValue::Object(&msg.into()),
+                        ],
+                    );
+                }
+            });
+        }
+
         fn on_error(&self, message: String) {
             self.with_env(|env, obj| {
                 if let Ok(m) = env.new_string(message) {
-                    let _ = env.call_method(
+                    let res = env.call_method(
                         obj,
                         "onError",
                         "(Ljava/lang/String;)V",
                         &[JValue::Object(&m.into())],
                     );
+                    Self::log_if_non_java_err("onError", res);
                 }
             });
         }
@@ -191,12 +266,13 @@ mod jni_impl {
         fn on_disconnected(&self, reason: String) {
             self.with_env(|env, obj| {
                 if let Ok(r) = env.new_string(reason) {
-                    let _ = env.call_method(
+                    let res = env.call_method(
                         obj,
                         "onDisconnected",
                         "(Ljava/lang/String;)V",
                         &[JValue::Object(&r.into())],
                     );
+                    Self::log_if_non_java_err("onDisconnected", res);
                 }
             });
         }
@@ -214,12 +290,25 @@ mod jni_impl {
         let res = match ClientEngine::new(PathBuf::from(dir_str), name_str) {
             Ok(eng) => {
                 let fp = eng.fingerprint_hex();
-                *engine_slot().lock().unwrap() = Some(eng);
+                let prev = {
+                    let mut slot = lock_engine();
+                    slot.replace(eng)
+                };
+                // Не дропаємо старий Tokio Runtime на UI-потоці під м'ютексом.
+                if let Some(mut old) = prev {
+                    std::thread::spawn(move || {
+                        old.disconnect();
+                        drop(old);
+                    });
+                }
                 fp
             }
             Err(e) => format!("ERR:{e}"),
         };
-        env.new_string(res).unwrap().into_raw()
+        match env.new_string(res) {
+            Ok(s) => s.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        }
     }
 
     #[no_mangle]
@@ -236,8 +325,49 @@ mod jni_impl {
         let ip: String = env.get_string(&host_ip).map(Into::into).unwrap_or_default();
         let dec: String = env.get_string(&decoders_csv).map(Into::into).unwrap_or_else(|_| "h264".into());
         let cb = Arc::new(JniCallbacks { jvm, target });
-        if let Some(eng) = engine_slot().lock().unwrap().as_mut() {
-            eng.connect(ip, ctl_port as u16, dec, cb);
+        let Ok(port) = u16::try_from(ctl_port) else {
+            cb.on_error(format!("Invalid port: {ctl_port}"));
+            cb.on_disconnected("invalid port".into());
+            return;
+        };
+        if port == 0 {
+            cb.on_error("Invalid port: 0".into());
+            cb.on_disconnected("invalid port".into());
+            return;
+        }
+        if let Some(eng) = lock_engine().as_mut() {
+            eng.connect(ip, port, dec, cb);
+        }
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_dev_remo_core_NativeBridge_nativeConfirmPairing(
+        _env: JNIEnv,
+        _class: JClass,
+        accepted: jboolean,
+    ) {
+        if let Some(eng) = lock_engine().as_mut() {
+            eng.confirm_pairing(accepted != 0);
+        }
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_dev_remo_core_NativeBridge_nativeForceIdr(
+        _env: JNIEnv,
+        _class: JClass,
+    ) {
+        if let Some(eng) = lock_engine().as_ref() {
+            eng.force_idr();
+        }
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_dev_remo_core_NativeBridge_nativeForgetCurrentHost(
+        _env: JNIEnv,
+        _class: JClass,
+    ) {
+        if let Some(eng) = lock_engine().as_mut() {
+            eng.forget_current_host();
         }
     }
 
@@ -256,7 +386,7 @@ mod jni_impl {
     ) {
         let tok: String = env.get_string(&codec_token).map(Into::into).unwrap_or_default();
         let codec = VideoCodec::from_txt_token(&tok).unwrap_or(VideoCodec::Hevc);
-        if let Some(eng) = engine_slot().lock().unwrap().as_mut() {
+        if let Some(eng) = lock_engine().as_mut() {
             eng.start_stream(
                 display_index.max(0) as u32,
                 width.max(0) as u32,
@@ -275,7 +405,7 @@ mod jni_impl {
         _env: JNIEnv,
         _class: JClass,
     ) {
-        if let Some(eng) = engine_slot().lock().unwrap().as_mut() {
+        if let Some(eng) = lock_engine().as_mut() {
             eng.stop_stream();
         }
     }
@@ -285,7 +415,7 @@ mod jni_impl {
         _env: JNIEnv,
         _class: JClass,
     ) {
-        if let Some(eng) = engine_slot().lock().unwrap().as_mut() {
+        if let Some(eng) = lock_engine().as_mut() {
             eng.disconnect();
         }
     }
@@ -297,7 +427,7 @@ mod jni_impl {
         dx: jint,
         dy: jint,
     ) {
-        if let Some(eng) = engine_slot().lock().unwrap().as_ref() {
+        if let Some(eng) = lock_engine().as_ref() {
             eng.send_input(InputEvent::MouseMoveRelative {
                 dx: dx.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
                 dy: dy.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
@@ -312,7 +442,7 @@ mod jni_impl {
         x_norm: jint,
         y_norm: jint,
     ) {
-        if let Some(eng) = engine_slot().lock().unwrap().as_ref() {
+        if let Some(eng) = lock_engine().as_ref() {
             eng.send_input(InputEvent::MouseMoveAbsolute {
                 x_norm: x_norm.clamp(0, u16::MAX as i32) as u16,
                 y_norm: y_norm.clamp(0, u16::MAX as i32) as u16,
@@ -327,7 +457,7 @@ mod jni_impl {
         button: jint,
         down: jboolean,
     ) {
-        if let Some(eng) = engine_slot().lock().unwrap().as_ref() {
+        if let Some(eng) = lock_engine().as_ref() {
             eng.send_input(InputEvent::MouseButton {
                 button: button as u8,
                 down: down != 0,
@@ -342,10 +472,10 @@ mod jni_impl {
         dx: jint,
         dy: jint,
     ) {
-        if let Some(eng) = engine_slot().lock().unwrap().as_ref() {
+        if let Some(eng) = lock_engine().as_ref() {
             eng.send_input(InputEvent::MouseWheel {
-                delta_x: dx as i16,
-                delta_y: dy as i16,
+                delta_x: dx.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
+                delta_y: dy.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
             });
         }
     }
@@ -358,7 +488,7 @@ mod jni_impl {
         extended: jboolean,
         down: jboolean,
     ) {
-        if let Some(eng) = engine_slot().lock().unwrap().as_ref() {
+        if let Some(eng) = lock_engine().as_ref() {
             eng.send_input(InputEvent::KeyEvent {
                 scan_code: scan_code as u16,
                 extended: extended != 0,
@@ -381,7 +511,7 @@ mod jni_impl {
         rx: jshort,
         ry: jshort,
     ) {
-        if let Some(eng) = engine_slot().lock().unwrap().as_ref() {
+        if let Some(eng) = lock_engine().as_ref() {
             eng.send_gamepad(GamepadState {
                 slot: slot.clamp(0, 3) as u8,
                 buttons: buttons as u16,
@@ -402,7 +532,7 @@ mod jni_impl {
         text: JString,
     ) {
         let s: String = env.get_string(&text).map(Into::into).unwrap_or_default();
-        if let Some(eng) = engine_slot().lock().unwrap().as_ref() {
+        if let Some(eng) = lock_engine().as_ref() {
             eng.send_clipboard(s);
         }
     }
@@ -425,7 +555,7 @@ mod jni_impl {
             7 => MediaCommand::SetVolumePercent(volume_pct.clamp(0, 100) as u8),
             _ => return,
         };
-        if let Some(eng) = engine_slot().lock().unwrap().as_ref() {
+        if let Some(eng) = lock_engine().as_ref() {
             eng.send_media(cmd);
         }
     }
@@ -442,7 +572,7 @@ mod jni_impl {
             2 => PowerCommand::Sleep,
             _ => return,
         };
-        if let Some(eng) = engine_slot().lock().unwrap().as_ref() {
+        if let Some(eng) = lock_engine().as_ref() {
             eng.send_power(cmd);
         }
     }
@@ -470,7 +600,7 @@ mod jni_impl {
             .unwrap_or_default()
             .as_millis() as u64;
         let seq = NOTIF_SEQ.fetch_add(1, Ordering::Relaxed);
-        if let Some(eng) = engine_slot().lock().unwrap().as_ref() {
+        if let Some(eng) = lock_engine().as_ref() {
             eng.send_notification(NotificationEvent {
                 id: format!("android-{ts_ms}-{seq}"),
                 app_name: app,
@@ -493,9 +623,7 @@ mod jni_impl {
         let path: String = env.get_string(&file_path).map(Into::into).unwrap_or_default();
         let tid: String = env.get_string(&transfer_id).map(Into::into).unwrap_or_default();
         let mime: String = env.get_string(&mime_type).map(Into::into).unwrap_or_else(|_| "application/octet-stream".into());
-        let ok = engine_slot()
-            .lock()
-            .unwrap()
+        let ok = lock_engine()
             .as_ref()
             .map(|eng| eng.offer_file(PathBuf::from(path), tid, mime).is_ok())
             .unwrap_or(false);

@@ -13,8 +13,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test -p remo-proto -p remo-crypto -p remo-transport -p remo-client-core
+      - run: cargo clippy -p remo-client-core --features android --all-targets -- -D warnings
       - run: cargo run --release -p remo-cli -- pair-demo
       - run: cargo run --release -p remo-cli -- bench --fps 120 --bitrate-mbps 35 --loss 0.05 --duration-sec 2
+
+  rust-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --workspace
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo clippy -p remo-client-core --features android --all-targets -- -D warnings
 
   windows-installer:
     runs-on: ubuntu-latest
@@ -62,8 +72,12 @@ jobs:
       - run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
           if [ -n "$REMO_KEYSTORE_BASE64" ]; then
+            umask 077
             printf '%s' "$REMO_KEYSTORE_BASE64" | base64 -d > /tmp/remo.jks
             export REMO_KEYSTORE_PATH=/tmp/remo.jks
+          fi
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            export REQUIRE_RELEASE_SIGNING=true
           fi
           ./packaging/android/build_apk.sh --bundle
         env:
@@ -71,6 +85,8 @@ jobs:
           REMO_KEYSTORE_PASSWORD: ${{ secrets.REMO_KEYSTORE_PASSWORD }}
           REMO_KEY_ALIAS: ${{ secrets.REMO_KEY_ALIAS }}
           REMO_KEY_PASSWORD: ${{ secrets.REMO_KEY_PASSWORD }}
+      - if: always()
+        run: rm -f /tmp/remo.jks
       - uses: actions/upload-artifact@v4
         with:
           name: android-release
@@ -80,7 +96,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [rust-core, windows-installer, android-apk]
+    needs: [rust-core, rust-windows, windows-installer, android-apk]
     runs-on: ubuntu-latest
     permissions:
       contents: write

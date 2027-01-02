@@ -56,6 +56,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn bind_udp_with_buffers(
+    addr: std::net::SocketAddr,
+    recv_buf: usize,
+    send_buf: usize,
+) -> std::io::Result<UdpSocket> {
+    let domain = if addr.is_ipv6() {
+        socket2::Domain::IPV6
+    } else {
+        socket2::Domain::IPV4
+    };
+    let sock = socket2::Socket::new(domain, socket2::Type::DGRAM, Some(socket2::Protocol::UDP))?;
+    let _ = sock.set_recv_buffer_size(recv_buf);
+    let _ = sock.set_send_buffer_size(send_buf);
+    sock.set_nonblocking(true)?;
+    sock.bind(&addr.into())?;
+    let std_sock: std::net::UdpSocket = sock.into();
+    UdpSocket::from_std(std_sock)
+}
+
 async fn run_bench(
     fps: u32,
     bitrate_mbps: u32,
@@ -70,8 +89,10 @@ async fn run_bench(
     );
     println!("Negotiated sample codec (efficiency-first): {best:?}");
 
-    let tx_sock = UdpSocket::bind("127.0.0.1:0").await?;
-    let rx_sock = UdpSocket::bind("127.0.0.1:0").await?;
+    const BENCH_BUF_BYTES: usize = 4 * 1024 * 1024;
+    let bind_lo: std::net::SocketAddr = "127.0.0.1:0".parse()?;
+    let tx_sock = bind_udp_with_buffers(bind_lo, BENCH_BUF_BYTES, BENCH_BUF_BYTES)?;
+    let rx_sock = bind_udp_with_buffers(bind_lo, BENCH_BUF_BYTES, BENCH_BUF_BYTES)?;
     let rx_addr = rx_sock.local_addr()?;
 
     let mut session_key = [0u8; 32];
@@ -102,6 +123,9 @@ async fn run_bench(
     let mut plain = Vec::with_capacity(1200);
     let start_all = Instant::now();
 
+    let mut sent_frames: std::collections::HashMap<u32, (Vec<u8>, Instant)> =
+        std::collections::HashMap::new();
+
     for f in 0..total_frames {
         let is_key = f % fps as u64 == 0;
         let frame_size = if is_key {
@@ -112,7 +136,12 @@ async fn run_bench(
         let frame_data: Vec<u8> = (0..frame_size).map(|i| ((i + f as usize) % 251) as u8).collect();
 
         let t0 = Instant::now();
-        let (_frame_id, shards) = packetizer.packetize_frame(&frame_data, is_key)?;
+        let (frame_id, shards) = packetizer.packetize_frame(&frame_data, is_key)?;
+        sent_frames.insert(frame_id, (frame_data, t0));
+        if sent_frames.len() > 32 {
+            let min_keep = frame_id.saturating_sub(32);
+            sent_frames.retain(|&id, _| id >= min_keep);
+        }
         let mut frame_dropped = 0u64;
 
         for shard in &shards {
@@ -146,8 +175,10 @@ async fn run_bench(
                 idr_requests += 1;
             }
             if let Some(frame) = maybe_frame {
-                assert_eq!(frame.data, frame_data, "corrupted frame after FEC!");
-                latencies_us.push(t0.elapsed().as_micros() as u64);
+                if let Some((expected, sent_at)) = sent_frames.remove(&frame.frame_id) {
+                    assert_eq!(frame.data, expected, "corrupted frame after FEC!");
+                    latencies_us.push(sent_at.elapsed().as_micros() as u64);
+                }
                 frame_ok = true;
             }
         }

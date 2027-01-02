@@ -10,6 +10,7 @@ interface NativeCallback {
     fun onRumble(slot: Int, largeMotor: Int, smallMotor: Int)
     fun onStats(rttMs: Int, fecRecovered: Int, dropped: Int)
     fun onClipboard(text: String)
+    fun onFileDone(transferId: String, ok: Boolean, message: String)
     fun onError(message: String)
     fun onDisconnected(reason: String)
 }
@@ -26,6 +27,9 @@ object NativeBridge {
         decodersCsv: String,
         callback: NativeCallback
     )
+    external fun nativeConfirmPairing(accepted: Boolean)
+    external fun nativeForceIdr()
+    external fun nativeForgetCurrentHost()
     external fun nativeStartStream(
         displayIndex: Int,
         width: Int,
@@ -66,6 +70,8 @@ object MouseBtn {
     const val LEFT = 1 shl 0
     const val RIGHT = 1 shl 1
     const val MIDDLE = 1 shl 2
+    const val X1 = 1 shl 3
+    const val X2 = 1 shl 4
 }
 
 object GamepadBtn {

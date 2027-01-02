@@ -15,51 +15,81 @@ pub struct RumbleFeedback {
 mod imp {
     use super::*;
     use std::collections::HashMap;
+    use std::time::{Duration, Instant};
     use tracing::{info, warn};
     use vigem_client::{Client, TargetId, XButtons, XGamepad, Xbox360Wired};
 
+    const RECONNECT_COOLDOWN: Duration = Duration::from_secs(10);
+
+    /// Перевіряє наявність сервісу ViGEmBus у реєстрі без SetupAPI та відкриття драйвера на старті.
+    pub fn is_driver_installed_fast() -> bool {
+        use windows::core::w;
+        use windows::Win32::System::Registry::{
+            RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD,
+        };
+        let mut start_type: u32 = 0;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                w!(r"SYSTEM\CurrentControlSet\Services\ViGEmBus"),
+                w!("Start"),
+                RRF_RT_REG_DWORD,
+                None,
+                Some(&mut start_type as *mut u32 as *mut std::ffi::c_void),
+                Some(&mut size),
+            )
+        };
+        // Start: 0=Boot, 1=System, 2=Auto, 3=Demand, 4=Disabled.
+        status.is_ok() && start_type <= 3
+    }
+
     pub struct GamepadBackend {
-        client: Option<Client>,
         pads: HashMap<u8, Xbox360Wired<Client>>,
+        last_connect_failure: Option<Instant>,
         rumble_tx: mpsc::Sender<RumbleFeedback>,
     }
 
     impl GamepadBackend {
+        /// Лінива ініціалізація: не відкриває з'єднання з ViGEmBus до першого ненульового вводу геймпада.
         pub fn new(rumble_tx: mpsc::Sender<RumbleFeedback>) -> Self {
-            match Client::connect() {
-                Ok(client) => {
-                    info!("ViGEmBus driver detected — virtual Xbox 360 gamepads enabled");
-                    Self {
-                        client: Some(client),
-                        pads: HashMap::new(),
-                        rumble_tx,
-                    }
-                }
-                Err(err) => {
-                    warn!(error = %err, "ViGEmBus not installed; virtual gamepad disabled");
-                    Self {
-                        client: None,
-                        pads: HashMap::new(),
-                        rumble_tx,
-                    }
-                }
+            Self {
+                pads: HashMap::new(),
+                last_connect_failure: None,
+                rumble_tx,
             }
-        }
-
-        pub fn is_available(&self) -> bool {
-            self.client.is_some()
         }
 
         pub fn update(&mut self, state: GamepadState) {
-            if self.client.is_none() || state.slot >= 4 {
+            if state.slot >= 4 {
                 return;
             }
             if !self.pads.contains_key(&state.slot) {
-                let Ok(pad_client) = Client::connect() else {
+                if state == GamepadState::neutral(state.slot) {
                     return;
+                }
+                if self
+                    .last_connect_failure
+                    .is_some_and(|t| t.elapsed() < RECONNECT_COOLDOWN)
+                {
+                    return;
+                }
+                let pad_client = match Client::connect() {
+                    Ok(c) => {
+                        self.last_connect_failure = None;
+                        c
+                    }
+                    Err(err) => {
+                        if self.last_connect_failure.is_none() {
+                            warn!(error = %err, "ViGEmBus not available; virtual gamepad disabled");
+                        }
+                        self.last_connect_failure = Some(Instant::now());
+                        return;
+                    }
                 };
                 let mut target = Xbox360Wired::new(pad_client, TargetId::XBOX360_WIRED);
                 if target.plugin().is_err() {
+                    self.last_connect_failure = Some(Instant::now());
                     return;
                 }
                 let slot = state.slot;
@@ -92,17 +122,22 @@ mod imp {
         }
 
         pub fn release_all(&mut self) {
-            for (slot, pad) in &mut self.pads {
+            for (_slot, mut pad) in self.pads.drain() {
                 let neutral = XGamepad::default();
                 let _ = pad.update(&neutral);
-                let _ = slot;
+                let _ = pad.unplug();
             }
         }
     }
 }
 
 #[cfg(windows)]
-pub use imp::GamepadBackend;
+pub use imp::{is_driver_installed_fast, GamepadBackend};
+
+#[cfg(not(windows))]
+pub fn is_driver_installed_fast() -> bool {
+    false
+}
 
 #[cfg(not(windows))]
 pub struct GamepadBackend;
@@ -111,9 +146,6 @@ pub struct GamepadBackend;
 impl GamepadBackend {
     pub fn new(_rumble_tx: mpsc::Sender<RumbleFeedback>) -> Self {
         Self
-    }
-    pub fn is_available(&self) -> bool {
-        false
     }
     pub fn update(&mut self, _state: GamepadState) {}
     pub fn release_all(&mut self) {}

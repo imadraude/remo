@@ -75,6 +75,8 @@ pub enum UdpHeaderError {
     UnknownChannel(u8),
     #[error("payload length {0} exceeds max shard size {MAX_SHARD_PAYLOAD_BYTES}")]
     PayloadTooLarge(usize),
+    #[error("invalid block metadata: block_idx={block_idx}, block_count={block_count}")]
+    InvalidBlockMeta { block_idx: u8, block_count: u8 },
 }
 
 /// Фіксований 24-байтний заголовок UDP (little-endian).
@@ -89,6 +91,10 @@ pub struct UdpHeader {
     pub shard_idx: u8,
     pub data_shards: u8,
     pub parity_shards: u8,
+    /// Індекс блоку в межах одного кадру (0..block_count) для multi-block FEC великих IDR.
+    pub block_idx: u8,
+    /// Загальна кількість блоків у кадрі (1..=16; 1 = стандартний одноблоковий кадр).
+    pub block_count: u8,
     pub payload_len: u16,
 }
 
@@ -115,8 +121,16 @@ impl UdpHeader {
             shard_idx,
             data_shards,
             parity_shards,
+            block_idx: 0,
+            block_count: 1,
             payload_len,
         }
+    }
+
+    pub fn with_block(mut self, block_idx: u8, block_count: u8) -> Self {
+        self.block_idx = block_idx;
+        self.block_count = block_count.max(1);
+        self
     }
 
     #[inline]
@@ -136,7 +150,13 @@ impl UdpHeader {
         out[18] = self.shard_idx;
         out[19] = self.data_shards;
         out[20] = self.parity_shards;
-        out[21] = 0; // reserved
+        if self.block_count == 0 || self.block_count > 16 || self.block_idx >= self.block_count {
+            return Err(UdpHeaderError::InvalidBlockMeta {
+                block_idx: self.block_idx,
+                block_count: self.block_count,
+            });
+        }
+        out[21] = ((self.block_count - 1) << 4) | (self.block_idx & 0x0F);
         out[22..24].copy_from_slice(&self.payload_len.to_le_bytes());
         Ok(())
     }
@@ -159,6 +179,15 @@ impl UdpHeader {
         let shard_idx = buf[18];
         let data_shards = buf[19];
         let parity_shards = buf[20];
+        let block_meta = buf[21];
+        let block_idx = block_meta & 0x0F;
+        let block_count = (block_meta >> 4) + 1;
+        if block_idx >= block_count {
+            return Err(UdpHeaderError::InvalidBlockMeta {
+                block_idx,
+                block_count,
+            });
+        }
         let payload_len = u16::from_le_bytes([buf[22], buf[23]]);
         if payload_len as usize > MAX_SHARD_PAYLOAD_BYTES {
             return Err(UdpHeaderError::PayloadTooLarge(payload_len as usize));
@@ -173,6 +202,8 @@ impl UdpHeader {
             shard_idx,
             data_shards,
             parity_shards,
+            block_idx,
+            block_count,
             payload_len,
         })
     }
@@ -211,5 +242,35 @@ mod tests {
         let c = make_nonce(Direction::HostToClient, ChannelType::Audio, 7);
         assert_ne!(a, b);
         assert_ne!(a, c);
+    }
+
+    #[test]
+    fn rejects_v1_header_and_roundtrips_v2_multiblock() {
+        let h = UdpHeader::new(
+            ChannelType::Video,
+            flags::KEYFRAME,
+            0x0102_0304,
+            99,
+            12,
+            2,
+            10,
+            2,
+            512,
+        )
+        .with_block(1, 3);
+        assert_eq!(h.version, 2);
+        let mut raw = [0u8; UDP_HEADER_BYTES];
+        h.encode(&mut raw).unwrap();
+        assert_eq!(raw[0] >> 4, 2);
+        assert_eq!(raw[21], (2 << 4) | 1);
+        assert_eq!(UdpHeader::decode(&raw).unwrap(), h);
+
+        // Legacy v1 header must be rejected loudly.
+        let mut v1_raw = raw;
+        v1_raw[0] = (1 << 4) | flags::KEYFRAME;
+        assert_eq!(
+            UdpHeader::decode(&v1_raw),
+            Err(UdpHeaderError::UnsupportedVersion(1))
+        );
     }
 }
