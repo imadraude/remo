@@ -1,9 +1,8 @@
-use chacha20poly1305::aead::{AeadInPlace, KeyInit};
-use chacha20poly1305::{ChaCha20Poly1305, Nonce, Tag};
 use remo_proto::udp::{
     make_nonce, Direction, UdpHeader, UdpHeaderError, AEAD_TAG_BYTES, MAX_DATAGRAM_BYTES,
     UDP_HEADER_BYTES,
 };
+use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305};
 use thiserror::Error;
 
 #[derive(Error, Debug)]
@@ -24,11 +23,14 @@ pub enum CryptoError {
     EncryptFailed,
 }
 
-/// Ковзне вікно на 64 пакети для захисту від replay-атак і дублікатів на UDP.
+const REPLAY_WINDOW_WORDS: usize = 16; // 16 * 64 = 1024 пакетів (вистачає для multi-block IDR)
+const REPLAY_WINDOW_BITS: u64 = (REPLAY_WINDOW_WORDS * 64) as u64;
+
+/// Ковзне вікно на 1024 пакети для захисту від replay-атак і дублікатів на UDP.
 #[derive(Clone, Debug, Default)]
 pub struct ReplayWindow {
     max_seq: u64,
-    bitmap: u64,
+    bitmap: [u64; REPLAY_WINDOW_WORDS],
     initialized: bool,
 }
 
@@ -37,34 +39,56 @@ impl ReplayWindow {
         Self::default()
     }
 
-    /// Перевіряє, чи пакет новий (допускає переупорядкування в межах 64 пакетів).
+    fn shift_left(&mut self, shift: usize) {
+        let word_shift = shift / 64;
+        let bit_shift = shift % 64;
+        if word_shift >= REPLAY_WINDOW_WORDS {
+            self.bitmap = [0u64; REPLAY_WINDOW_WORDS];
+            return;
+        }
+        for i in (0..REPLAY_WINDOW_WORDS).rev() {
+            let mut v = 0u64;
+            if i >= word_shift {
+                v |= self.bitmap[i - word_shift] << bit_shift;
+                if bit_shift > 0 && i > word_shift {
+                    v |= self.bitmap[i - word_shift - 1] >> (64 - bit_shift);
+                }
+            }
+            self.bitmap[i] = v;
+        }
+    }
+
+    /// Перевіряє, чи пакет новий (допускає переупорядкування в межах 1024 пакетів).
     /// У разі успіху оновлює стан вікна.
     pub fn check_and_mark(&mut self, seq: u64) -> bool {
         if !self.initialized {
             self.initialized = true;
             self.max_seq = seq;
-            self.bitmap = 1;
+            self.bitmap = [0u64; REPLAY_WINDOW_WORDS];
+            self.bitmap[0] = 1;
             return true;
         }
         if seq > self.max_seq {
             let shift = seq - self.max_seq;
-            if shift >= 64 {
-                self.bitmap = 1;
+            if shift >= REPLAY_WINDOW_BITS {
+                self.bitmap = [0u64; REPLAY_WINDOW_WORDS];
             } else {
-                self.bitmap = (self.bitmap << shift) | 1;
+                self.shift_left(shift as usize);
             }
+            self.bitmap[0] |= 1;
             self.max_seq = seq;
             true
         } else {
             let diff = self.max_seq - seq;
-            if diff >= 64 {
+            if diff >= REPLAY_WINDOW_BITS {
                 return false;
             }
-            let mask = 1u64 << diff;
-            if (self.bitmap & mask) != 0 {
+            let word = (diff / 64) as usize;
+            let mask = 1u64 << (diff % 64);
+            if (self.bitmap[word] & mask) != 0 {
                 return false;
             }
-            self.bitmap |= mask;
+            self.bitmap[word] |= mask;
             true
         }
     }
@@ -73,7 +97,7 @@ impl ReplayWindow {
 /// Шифратор/дешифратор UDP-пакетів (ChaCha20-Poly1305 + 24-байтний заголовок як AAD).
 /// Кожен логічний канал (Video/Audio/Input/Feedback) має власне незалежне ReplayWindow.
 pub struct PacketCipher {
-    cipher: ChaCha20Poly1305,
+    cipher: LessSafeKey,
     session_id: u32,
     tx_direction: Direction,
     rx_direction: Direction,
@@ -87,8 +111,10 @@ impl PacketCipher {
         } else {
             (Direction::ClientToHost, Direction::HostToClient)
         };
+        let unbound = UnboundKey::new(&CHACHA20_POLY1305, session_key)
+            .expect("32-byte ChaCha20-Poly1305 key is always valid");
         Self {
-            cipher: ChaCha20Poly1305::new(session_key.into()),
+            cipher: LessSafeKey::new(unbound),
             session_id,
             tx_direction,
             rx_direction,
@@ -119,12 +145,23 @@ impl PacketCipher {
         out.extend_from_slice(&hdr_bytes);
         out.extend_from_slice(payload);
 
-        let nonce = make_nonce(self.tx_direction, header.channel, header.packet_seq);
-        let tag = self
-            .cipher
-            .encrypt_in_place_detached(Nonce::from_slice(&nonce), &hdr_bytes, &mut out[UDP_HEADER_BYTES..])
-            .map_err(|_| CryptoError::EncryptFailed)?;
-        out.extend_from_slice(&tag);
+        let nonce = Nonce::assume_unique_for_key(make_nonce(
+            self.tx_direction,
+            header.channel,
+            header.packet_seq,
+        ));
+        let tag = match self.cipher.seal_in_place_separate_tag(
+            nonce,
+            Aad::from(&hdr_bytes),
+            &mut out[UDP_HEADER_BYTES..],
+        ) {
+            Ok(t) => t,
+            Err(_) => {
+                out.clear();
+                return Err(CryptoError::EncryptFailed);
+            }
+        };
+        out.extend_from_slice(tag.as_ref());
         Ok(())
     }
 
@@ -147,20 +184,26 @@ impl PacketCipher {
         }
 
         // Важливо: оновлюємо replay-вікно ЛИШЕ після перевірки AEAD тегу (щоб підроблені пакети не отруїли вікно).
-        let ct_slice = &datagram[UDP_HEADER_BYTES..UDP_HEADER_BYTES + ct_len];
-        let tag_slice = &datagram[UDP_HEADER_BYTES + ct_len..];
+        let ct_and_tag = &datagram[UDP_HEADER_BYTES..];
         out.clear();
-        out.extend_from_slice(ct_slice);
+        out.extend_from_slice(ct_and_tag);
 
-        let nonce = make_nonce(self.rx_direction, header.channel, header.packet_seq);
-        self.cipher
-            .decrypt_in_place_detached(
-                Nonce::from_slice(&nonce),
-                hdr_bytes,
-                out,
-                Tag::from_slice(tag_slice),
-            )
-            .map_err(|_| CryptoError::AuthFailed)?;
+        let nonce = Nonce::assume_unique_for_key(make_nonce(
+            self.rx_direction,
+            header.channel,
+            header.packet_seq,
+        ));
+        let plain_len = match self
+            .cipher
+            .open_in_place(nonce, Aad::from(hdr_bytes), out.as_mut_slice())
+        {
+            Ok(plain) => plain.len(),
+            Err(_) => {
+                out.clear();
+                return Err(CryptoError::AuthFailed);
+            }
+        };
+        out.truncate(plain_len);
 
         let ch_idx = (header.channel as usize).saturating_sub(1).min(3);
         if !self.replay[ch_idx].check_and_mark(header.packet_seq) {
@@ -244,5 +287,63 @@ mod tests {
         ));
         // Оригінальний пакет seq=12 досі має пройти!
         assert!(client.open(&wire, &mut plain).is_ok());
+
+        // Exact historical v1 wire compatibility vector captured from chacha20poly1305 0.10.1.
+        let v1_bytes = hex::decode(
+            "1101040302012a0000000000000007000000010201001000a9a4205ccc032ea815d5ea256ac18fe14d79a58ec02d15023faf6c1cad692c9f",
+        )
+        .unwrap();
+        let mut client_vec = PacketCipher::new(&key, 0x01020304, false);
+        assert!(matches!(
+            client_vec.open(&v1_bytes, &mut plain),
+            Err(CryptoError::Header(UdpHeaderError::UnsupportedVersion(1)))
+        ));
+        let mut v1_ct = v1_bytes[UDP_HEADER_BYTES..].to_vec();
+        let v1_plain = client_vec
+            .cipher
+            .open_in_place(
+                Nonce::assume_unique_for_key(make_nonce(
+                    Direction::HostToClient,
+                    ChannelType::Video,
+                    42,
+                )),
+                Aad::from(&v1_bytes[..UDP_HEADER_BYTES]),
+                &mut v1_ct,
+            )
+            .unwrap();
+        assert_eq!(v1_plain, b"0123456789abcdef");
+
+        let vec_hdr = UdpHeader::new(
+            ChannelType::Video,
+            flags::KEYFRAME,
+            0x01020304,
+            42,
+            7,
+            1,
+            2,
+            1,
+            16,
+        );
+        let vec_payload = b"0123456789abcdef";
+        host.seal(&vec_hdr, vec_payload, &mut wire).unwrap();
+        // Failed auth on matching session_id must clear `out` so callers never observe unauthenticated bytes.
+        let mut bad = wire.clone();
+        *bad.last_mut().unwrap() ^= 1;
+        assert!(matches!(client_vec.open(&bad, &mut plain), Err(CryptoError::AuthFailed)));
+        assert!(plain.is_empty());
+        // Original unmodified current-version packet decrypts cleanly via ring.
+        let got_vec_hdr = client_vec.open(&wire, &mut plain).unwrap();
+        assert_eq!(got_vec_hdr, vec_hdr);
+        assert_eq!(plain, vec_payload);
+
+        // Переупорядкування на 250 пакетів (більше старого вікна 64, типово для великих IDR) має пройти.
+        let mut rw = ReplayWindow::new();
+        assert!(rw.check_and_mark(300));
+        assert!(rw.check_and_mark(50));
+        assert!(!rw.check_and_mark(50)); // дублікат
+        assert!(rw.check_and_mark(1500));
+        assert!(!rw.check_and_mark(300)); // за межами вікна 1024
+        assert!(rw.check_and_mark(1500 - 1023));
+        assert!(!rw.check_and_mark(1500 - 1024));
     }
 }

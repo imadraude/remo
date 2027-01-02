@@ -4,8 +4,8 @@ pub mod control;
 pub mod input;
 pub mod udp;
 
-/// Поточна версія дротового протоколу Remo.
-pub const PROTOCOL_VERSION: u8 = 1;
+/// Поточна версія дротового протоколу Remo (v2 додає multi-block FEC у байті 21 заголовка UDP).
+pub const PROTOCOL_VERSION: u8 = 2;
 
 /// Сервіс mDNS для автовиявлення в локальній мережі.
 pub const MDNS_SERVICE_TYPE: &str = "_remo._tcp.local.";

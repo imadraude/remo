@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.io.File
 import java.util.Properties
 
 plugins {
@@ -33,16 +34,31 @@ android {
 
     signingConfigs {
         create("release") {
-            val ksPath = System.getenv("REMO_KEYSTORE_PATH")
-                ?: signingProps.getProperty("storeFile")
-            if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
-                storeFile = file(ksPath)
-                storePassword = System.getenv("REMO_KEYSTORE_PASSWORD")
-                    ?: signingProps.getProperty("storePassword")
-                keyAlias = System.getenv("REMO_KEY_ALIAS")
-                    ?: signingProps.getProperty("keyAlias")
-                keyPassword = System.getenv("REMO_KEY_PASSWORD")
-                    ?: signingProps.getProperty("keyPassword")
+            val envKs = System.getenv("REMO_KEYSTORE_PATH")
+            val propKs = signingProps.getProperty("storeFile")
+            val ksPath = envKs ?: propKs
+            if (!ksPath.isNullOrBlank()) {
+                val ksFile = if (File(ksPath).isAbsolute) File(ksPath) else rootProject.file(ksPath)
+                if (!ksFile.exists()) {
+                    if (!envKs.isNullOrBlank()) {
+                        error("REMO_KEYSTORE_PATH points to missing file: $ksPath")
+                    }
+                    logger.warn("signing.properties storeFile does not exist: $ksPath")
+                } else {
+                    val sPass = System.getenv("REMO_KEYSTORE_PASSWORD")
+                        ?: signingProps.getProperty("storePassword")
+                    val kAlias = System.getenv("REMO_KEY_ALIAS")
+                        ?: signingProps.getProperty("keyAlias")
+                    val kPass = System.getenv("REMO_KEY_PASSWORD")
+                        ?: signingProps.getProperty("keyPassword")
+                    if (sPass.isNullOrBlank() || kAlias.isNullOrBlank() || kPass.isNullOrBlank()) {
+                        error("Release keystore configured, but password/alias env vars or signing.properties values are missing.")
+                    }
+                    storeFile = ksFile
+                    storePassword = sPass
+                    keyAlias = kAlias
+                    keyPassword = kPass
+                }
             }
         }
     }
@@ -56,7 +72,15 @@ android {
                 "proguard-rules.pro"
             )
             val rel = signingConfigs.getByName("release")
-            signingConfig = if (rel.storeFile != null) rel else signingConfigs.getByName("debug")
+            val requireSigning = System.getenv("REQUIRE_RELEASE_SIGNING") == "true"
+            signingConfig = if (rel.storeFile != null) {
+                rel
+            } else if (requireSigning) {
+                error("REQUIRE_RELEASE_SIGNING=true, but no release keystore is configured.")
+            } else {
+                logger.warn("WARNING: Release APK is falling back to the DEBUG keystore.")
+                signingConfigs.getByName("debug")
+            }
         }
         debug {
             applicationIdSuffix = ".debug"

@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rcgen::{CertificateParams, DnType, KeyPair, PKCS_ED25519};
 use rustls_pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
@@ -86,19 +87,42 @@ impl DeviceIdentity {
         }
 
         let id = Self::generate(common_name)?;
-        std::fs::write(&cert_path, &id.cert_pem)?;
-        std::fs::write(&key_path, &id.key_pem)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600));
-        }
+        write_atomic(&cert_path, id.cert_pem.as_bytes(), false)?;
+        write_atomic(&key_path, id.key_pem.as_bytes(), true)?;
         Ok(id)
     }
 
     pub fn fingerprint_hex(&self) -> String {
         hex::encode(self.fingerprint)
     }
+}
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Атомарний запис файлу з обмеженими правами доступу для приватних ключів і списку довірених пірів.
+fn write_atomic(path: &Path, data: &[u8], secret: bool) -> Result<(), std::io::Error> {
+    use std::io::Write;
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file");
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_file_name(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    if secret {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let _ = secret;
+    let mut file = opts.open(&tmp)?;
+    file.write_all(data)?;
+    file.flush()?;
+    drop(file);
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
 }
 
 /// SHA-256 fingerprint DER-сертифіката.
@@ -173,9 +197,7 @@ impl PeerStore {
                 peer.paired_at_unix
             ));
         }
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, out)?;
-        std::fs::rename(tmp, path)?;
+        write_atomic(path, out.as_bytes(), true)?;
         Ok(())
     }
 
@@ -221,5 +243,33 @@ impl PeerStore {
 
     pub fn list(&self) -> impl Iterator<Item = &TrustedPeer> {
         self.peers.values()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_atomic_uses_unique_temp_files_concurrently() {
+        let dir = std::env::temp_dir().join(format!("remo_id_atomic_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("peers.tsv");
+
+        let mut handles = Vec::new();
+        for i in 0..8u64 {
+            let p = path.clone();
+            handles.push(std::thread::spawn(move || {
+                for j in 0..20u64 {
+                    write_atomic(&p, format!("worker-{i}-{j}").as_bytes(), true).unwrap();
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        assert!(path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

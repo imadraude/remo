@@ -8,6 +8,7 @@ if [[ -f "$OUT" ]]; then
   exit 1
 fi
 mkdir -p "$(dirname "$OUT")"
+umask 077
 keytool -genkeypair -v \
   -keystore "$OUT" \
   -alias "$ALIAS" \

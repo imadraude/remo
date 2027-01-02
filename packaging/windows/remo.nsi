@@ -29,6 +29,7 @@ RequestExecutionLevel admin
 !include "MUI2.nsh"
 !include "x64.nsh"
 !include "FileFunc.nsh"
+!include "Sections.nsh"
 
 !define MUI_ICON "remo.ico"
 !define MUI_UNICON "remo.ico"
@@ -58,25 +59,72 @@ VIAddVersionKey /LANG=${LANG_UKRAINIAN} "CompanyName" "${APP_PUBLISHER}"
 VIAddVersionKey /LANG=${LANG_UKRAINIAN} "FileDescription" "Інсталятор ${APP_DISPLAY_NAME}"
 VIAddVersionKey /LANG=${LANG_UKRAINIAN} "FileVersion" "${APP_VERSION}"
 VIAddVersionKey /LANG=${LANG_UKRAINIAN} "LegalCopyright" "MIT OR Apache-2.0"
+VIAddVersionKey /LANG=${LANG_ENGLISH} "ProductName" "${APP_DISPLAY_NAME}"
+VIAddVersionKey /LANG=${LANG_ENGLISH} "CompanyName" "${APP_PUBLISHER}"
+VIAddVersionKey /LANG=${LANG_ENGLISH} "FileDescription" "${APP_DISPLAY_NAME} Installer"
+VIAddVersionKey /LANG=${LANG_ENGLISH} "FileVersion" "${APP_VERSION}"
+VIAddVersionKey /LANG=${LANG_ENGLISH} "LegalCopyright" "MIT OR Apache-2.0"
+
+Var IsUpgrade
 
 Function .onInit
+  SetShellVarContext all
   ${IfNot} ${RunningX64}
     MessageBox MB_ICONSTOP "Remo Host потребує 64-бітної версії Windows 10 або Windows 11."
     Abort
   ${EndIf}
-  ; Закриваємо попередній запущений процес перед оновленням.
-  nsExec::ExecToLog 'taskkill /F /IM ${APP_EXE}'
+  SetRegView 64
+  ReadRegStr $0 HKLM "Software\${APP_NAME}" "Version"
+  ${If} $0 == ""
+    ; Підтримка міграції зі старих інсталяцій без SetRegView 64 (WOW6432Node).
+    SetRegView 32
+    ReadRegStr $0 HKLM "Software\${APP_NAME}" "Version"
+    SetRegView 64
+  ${EndIf}
+  StrCpy $IsUpgrade $0
+  ; InstallDirRegKey читає 32-бітну гілку до .onInit; читаємо 64-бітний InstallDir (з fallback на 32-bit),
+  ; не перетираючи явний параметр /D=...
+  ${If} $INSTDIR == "$PROGRAMFILES64\${APP_NAME}"
+    ReadRegStr $1 HKLM "Software\${APP_NAME}" "InstallDir"
+    ${If} $1 == ""
+      SetRegView 32
+      ReadRegStr $1 HKLM "Software\${APP_NAME}" "InstallDir"
+      SetRegView 64
+    ${EndIf}
+    ${If} $1 != ""
+      StrCpy $INSTDIR $1
+    ${EndIf}
+  ${EndIf}
 FunctionEnd
 
 Section "Remo Host (основний сервіс)" SecCore
   SectionIn RO
+  SetShellVarContext all
+  SetRegView 64
+  ; Спочатку коректне закриття процесу, потім примусове завершення за потреби.
+  nsExec::ExecToLog 'taskkill /IM ${APP_EXE}'
+  Sleep 400
+  nsExec::ExecToLog 'taskkill /F /IM ${APP_EXE}'
+  Sleep 300
+
   SetOutPath "$INSTDIR"
   File "/oname=${APP_EXE}" "${HOST_EXE_PATH}"
   File "remo.ico"
   File "LICENSE.txt"
 
+  ; Прибираємо застарілі записи з WOW6432Node (Run чиститься у SecAutostart/SecElevatedAutostart).
+  SetRegView 32
+  DeleteRegKey HKLM "${UNINSTALL_KEY}"
+  DeleteRegKey HKLM "Software\${APP_NAME}"
+  DeleteRegKey HKLM "Software\Classes\AppUserModelId\Remo.Host"
+  SetRegView 64
+
   WriteRegStr HKLM "Software\${APP_NAME}" "InstallDir" "$INSTDIR"
   WriteRegStr HKLM "Software\${APP_NAME}" "Version" "${APP_VERSION}"
+
+  ; Реєструємо AppUserModelId для коректної роботи Windows Toast-сповіщень.
+  WriteRegStr HKLM "Software\Classes\AppUserModelId\Remo.Host" "DisplayName" "${APP_DISPLAY_NAME}"
+  WriteRegStr HKLM "Software\Classes\AppUserModelId\Remo.Host" "IconUri" "$INSTDIR\remo.ico"
 
   ; Запис у «Параметри -> Програми -> Встановлені програми»
   WriteUninstaller "$INSTDIR\Uninstall.exe"
@@ -94,9 +142,10 @@ Section "Remo Host (основний сервіс)" SecCore
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "EstimatedSize" "$0"
 
-  ; Ярлики у меню «Пуск»
+  ; Ярлики у меню «Пуск» (+ COM-властивість System.AppUserModel.ID для Windows Toast)
   CreateDirectory "$SMPROGRAMS\${APP_NAME}"
   CreateShortcut "$SMPROGRAMS\${APP_NAME}\${APP_DISPLAY_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\remo.ico"
+  nsExec::ExecToLog '"$INSTDIR\${APP_EXE}" --register-aumid'
   CreateShortcut "$SMPROGRAMS\${APP_NAME}\Видалити ${APP_DISPLAY_NAME}.lnk" "$INSTDIR\Uninstall.exe"
 SectionEnd
 
@@ -113,13 +162,55 @@ Section "Правила Windows Firewall (рекомендовано)" SecFirewa
   nsExec::ExecToLog 'netsh advfirewall firewall add rule name="Remo mDNS (UDP 5353)" dir=in action=allow protocol=UDP localport=5353 program="$INSTDIR\${APP_EXE}" profile=private,domain'
 SectionEnd
 
-Section "Автозапуск разом із Windows" SecAutostart
-  WriteRegStr HKLM "${RUN_KEY}" "RemoHost" '"$INSTDIR\${APP_EXE}"'
-SectionEnd
-
 Section /o "Підвищений автозапуск (для вікон UAC / адмін-ігор)" SecElevatedAutostart
   DetailPrint "Реєстрація задачі Task Scheduler (RL HIGHEST)..."
-  nsExec::ExecToLog 'schtasks /Create /F /SC ONLOGON /RL HIGHEST /TN "RemoHost" /TR "\"$INSTDIR\${APP_EXE}\""'
+  nsExec::ExecToLog '"$INSTDIR\${APP_EXE}" --enable-elevated-autostart'
+  Pop $0
+  ${If} $0 == 0
+    ; Прибираємо звичайний автозапуск у 64- і 32-бітних гілках, щоб уникнути подвійного старту при вході.
+    SetRegView 64
+    DeleteRegValue HKLM "${RUN_KEY}" "RemoHost"
+    SetRegView 32
+    DeleteRegValue HKLM "${RUN_KEY}" "RemoHost"
+    SetRegView 64
+  ${Else}
+    DetailPrint "Не вдалося зареєструвати задачу Task Scheduler (код $0)."
+  ${EndIf}
+SectionEnd
+
+Section "Автозапуск разом із Windows" SecAutostart
+  SetRegView 64
+  SectionGetFlags ${SecElevatedAutostart} $0
+  IntOp $0 $0 & ${SF_SELECTED}
+  ; Якщо вже налаштовано підвищений автозапуск через Task Scheduler — не додаємо дублікат і прибираємо старий Run-ключ.
+  nsExec::Exec 'schtasks /Query /TN "RemoHost"'
+  Pop $1
+  ${If} $1 == 0
+    DeleteRegValue HKLM "${RUN_KEY}" "RemoHost"
+    SetRegView 32
+    DeleteRegValue HKLM "${RUN_KEY}" "RemoHost"
+    SetRegView 64
+  ${ElseIf} $0 == 0
+    ReadRegStr $3 HKLM "${RUN_KEY}" "RemoHost"
+    SetRegView 32
+    ReadRegStr $4 HKLM "${RUN_KEY}" "RemoHost"
+    SetRegView 64
+    ; На тихому оновленні (/S) не вмикаємо автозапуск примусово, якщо користувач раніше його вимкнув.
+    StrCpy $5 "1"
+    IfSilent 0 check_autostart_write
+      ${If} $IsUpgrade != ""
+      ${AndIf} $3 == ""
+      ${AndIf} $4 == ""
+        StrCpy $5 "0"
+      ${EndIf}
+    check_autostart_write:
+    ${If} $5 == "1"
+      WriteRegStr HKLM "${RUN_KEY}" "RemoHost" '"$INSTDIR\${APP_EXE}" --autostart'
+      SetRegView 32
+      DeleteRegValue HKLM "${RUN_KEY}" "RemoHost"
+      SetRegView 64
+    ${EndIf}
+  ${EndIf}
 SectionEnd
 
 Section /o "Ярлик на робочому столі" SecDesktop
@@ -129,15 +220,27 @@ SectionEnd
 Section "Перевірка драйвера віртуального геймпада (ViGEmBus)" SecGamepad
   ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Services\ViGEmBus" "ImagePath"
   ${If} $0 == ""
-    IfFileExists "$EXEDIR\ViGEmBus_1.22.0_x64_x86_arm64.exe" 0 +3
-      DetailPrint "Встановлення ViGEmBus..."
-      ExecWait '"$EXEDIR\ViGEmBus_1.22.0_x64_x86_arm64.exe" /quiet /norestart'
-      Goto done_vigem
-    MessageBox MB_ICONINFORMATION "Для емуляції геймпада Xbox 360 в іграх потрібен підписаний драйвер ViGEmBus v1.22.0.$\r$\nВи можете встановити його пізніше з github.com/nefarius/ViGEmBus/releases."
-    done_vigem:
+    ; Не запускаємо довільні exe з $EXEDIR із правами адміністратора (захист від DLL/binary hijack).
+    ; /SD IDOK запобігає зависанню тихого автооновлення (/S).
+    MessageBox MB_ICONINFORMATION "Для емуляції геймпада Xbox 360 в іграх потрібен підписаний драйвер ViGEmBus v1.22.0.$\r$\nВи можете встановити його окремо з github.com/nefarius/ViGEmBus/releases." /SD IDOK
   ${Else}
     DetailPrint "Драйвер ViGEmBus уже встановлено."
   ${EndIf}
+SectionEnd
+
+Section -PostSilentRestart
+  ; Після тихого оновлення (/S) MUI_FINISHPAGE_RUN пропускається.
+  ; Якщо є підвищена задача Task Scheduler — запускаємо її; інакше стартуємо через shell (explorer.exe),
+  ; щоб процес не успадкував elevated admin-токен інсталятора.
+  IfSilent 0 post_restart_done
+    nsExec::Exec 'schtasks /Query /TN "RemoHost"'
+    Pop $0
+    ${If} $0 == 0
+      nsExec::Exec 'schtasks /Run /TN "RemoHost"'
+    ${Else}
+      Exec '"$WINDIR\explorer.exe" "$INSTDIR\${APP_EXE}"'
+    ${EndIf}
+  post_restart_done:
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
@@ -150,7 +253,11 @@ SectionEnd
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Section "Uninstall"
+  SetShellVarContext all
+  SetRegView 64
   DetailPrint "Зупинка ${APP_DISPLAY_NAME}..."
+  nsExec::ExecToLog 'taskkill /IM ${APP_EXE}'
+  Sleep 400
   nsExec::ExecToLog 'taskkill /F /IM ${APP_EXE}'
   nsExec::ExecToLog 'schtasks /Delete /F /TN "RemoHost"'
   Sleep 300
@@ -161,10 +268,17 @@ Section "Uninstall"
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="Remo Files (TCP 48902)"'
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="Remo mDNS (UDP 5353)"'
 
-  ; Прибираємо автозапуск, реєстр та ярлики
+  ; Прибираємо автозапуск, реєстр та ярлики (в обох гілках 64- і 32-bit для міграції старих інсталяцій).
   DeleteRegValue HKLM "${RUN_KEY}" "RemoHost"
+  DeleteRegKey HKLM "Software\Classes\AppUserModelId\Remo.Host"
   DeleteRegKey HKLM "${UNINSTALL_KEY}"
   DeleteRegKey HKLM "Software\${APP_NAME}"
+  SetRegView 32
+  DeleteRegValue HKLM "${RUN_KEY}" "RemoHost"
+  DeleteRegKey HKLM "Software\Classes\AppUserModelId\Remo.Host"
+  DeleteRegKey HKLM "${UNINSTALL_KEY}"
+  DeleteRegKey HKLM "Software\${APP_NAME}"
+  SetRegView 64
 
   Delete "$DESKTOP\${APP_DISPLAY_NAME}.lnk"
   RMDir /r "$SMPROGRAMS\${APP_NAME}"
@@ -175,9 +289,13 @@ Section "Uninstall"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
 
-  ; Пропонуємо видалити ключі спарювання та налаштування користувача.
-  MessageBox MB_YESNO|MB_ICONQUESTION "Видалити також збережені сертифікати спарювання та налаштування у $LOCALAPPDATA\Remo?" IDYES remove_data IDNO keep_data
+  ; Перемикаємо контекст на поточного користувача, щоб $LOCALAPPDATA не вказував на C:\ProgramData.
+  SetShellVarContext current
+  ; Пропонуємо видалити ключі спарювання та налаштування користувача (/SD IDNO для тихого видалення).
+  MessageBox MB_YESNO|MB_ICONQUESTION "Видалити також збережені сертифікати спарювання та налаштування у $LOCALAPPDATA\Remo\Remo\data?" /SD IDNO IDYES remove_data IDNO keep_data
   remove_data:
-    RMDir /r "$LOCALAPPDATA\Remo"
+    RMDir /r "$LOCALAPPDATA\Remo\Remo\data"
+    RMDir "$LOCALAPPDATA\Remo\Remo"
+    RMDir "$LOCALAPPDATA\Remo"
   keep_data:
 SectionEnd

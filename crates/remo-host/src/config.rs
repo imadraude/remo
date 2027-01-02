@@ -1,8 +1,11 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use directories::ProjectDirs;
 use remo_proto::{DEFAULT_CONTROL_PORT, DEFAULT_FILE_PORT, DEFAULT_MEDIA_PORT};
 use uuid::Uuid;
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug)]
 pub struct HostConfig {
@@ -21,23 +24,35 @@ pub struct HostConfig {
 }
 
 impl HostConfig {
-    pub fn default_paths() -> (PathBuf, PathBuf) {
-        let proj = ProjectDirs::from("dev", "Remo", "Remo");
-        let data_dir = proj
-            .as_ref()
+    fn default_data_dir() -> PathBuf {
+        #[cfg(windows)]
+        {
+            if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+                return PathBuf::from(local).join("Remo").join("Remo").join("data");
+            }
+        }
+        ProjectDirs::from("dev", "Remo", "Remo")
             .map(|p| p.data_local_dir().to_path_buf())
-            .unwrap_or_else(|| PathBuf::from(".remo"));
+            .unwrap_or_else(|| PathBuf::from(".remo"))
+    }
 
-        let downloads_dir = directories::UserDirs::new()
+    fn default_downloads_dir(data_dir: &Path) -> PathBuf {
+        directories::UserDirs::new()
             .and_then(|u| u.download_dir().map(|d| d.join("Remo")))
-            .unwrap_or_else(|| data_dir.join("Downloads"));
+            .unwrap_or_else(|| data_dir.join("Downloads"))
+    }
 
+    #[allow(dead_code)]
+    pub fn default_paths() -> (PathBuf, PathBuf) {
+        let data_dir = Self::default_data_dir();
+        let downloads_dir = Self::default_downloads_dir(&data_dir);
         (data_dir, downloads_dir)
     }
 
     pub fn load_or_create(custom_dir: Option<&Path>) -> Self {
-        let (default_data, default_dl) = Self::default_paths();
-        let data_dir = custom_dir.map(Path::to_path_buf).unwrap_or(default_data);
+        let data_dir = custom_dir
+            .map(Path::to_path_buf)
+            .unwrap_or_else(Self::default_data_dir);
         let _ = std::fs::create_dir_all(&data_dir);
 
         let hostname = std::env::var("COMPUTERNAME")
@@ -46,7 +61,7 @@ impl HostConfig {
 
         let mut cfg = Self {
             data_dir: data_dir.clone(),
-            downloads_dir: default_dl,
+            downloads_dir: PathBuf::new(),
             device_id: Uuid::new_v4().to_string(),
             device_name: hostname,
             control_port: DEFAULT_CONTROL_PORT,
@@ -60,7 +75,10 @@ impl HostConfig {
         };
 
         let cfg_path = data_dir.join("host.conf");
+        let mut had_config = false;
+        let mut has_downloads_dir = false;
         if let Ok(text) = std::fs::read_to_string(&cfg_path) {
+            had_config = true;
             for line in text.lines() {
                 let line = line.trim();
                 if line.is_empty() || line.starts_with('#') {
@@ -87,11 +105,17 @@ impl HostConfig {
                                 cfg.file_port = p;
                             }
                         }
-                        "power_control_enabled" => cfg.power_control_enabled = v == "true" || v == "1",
-                        "auto_accept_files_from_trusted" => {
-                            cfg.auto_accept_files_from_trusted = v == "true" || v == "1"
+                        "power_control_enabled" => {
+                            cfg.power_control_enabled =
+                                v.eq_ignore_ascii_case("true") || v == "1"
                         }
-                        "check_updates" => cfg.check_updates = v == "true" || v == "1",
+                        "auto_accept_files_from_trusted" => {
+                            cfg.auto_accept_files_from_trusted =
+                                v.eq_ignore_ascii_case("true") || v == "1"
+                        }
+                        "check_updates" => {
+                            cfg.check_updates = v.eq_ignore_ascii_case("true") || v == "1"
+                        }
                         "capture_fps" => {
                             if let Ok(f) = v.parse::<u32>() {
                                 cfg.capture_fps = f.clamp(30, 240);
@@ -102,19 +126,42 @@ impl HostConfig {
                                 cfg.default_bitrate_kbps = b.clamp(2_000, 150_000);
                             }
                         }
-                        "downloads_dir" if !v.is_empty() => cfg.downloads_dir = PathBuf::from(v),
+                        "downloads_dir" if !v.is_empty() => {
+                            cfg.downloads_dir = PathBuf::from(v);
+                            has_downloads_dir = true;
+                        }
                         _ => {}
                     }
                 }
             }
-        } else {
+        }
+        // Не викликаємо SHGetKnownFolderPath (windows.storage.dll, ~9 МБ), коли шлях уже заданий у host.conf.
+        if !has_downloads_dir {
+            cfg.downloads_dir = Self::default_downloads_dir(&data_dir);
+        }
+        if !had_config {
             let _ = cfg.save();
+        }
+        if cfg.control_port == 0 {
+            cfg.control_port = DEFAULT_CONTROL_PORT;
+        }
+        if cfg.media_port == 0 || cfg.media_port == cfg.control_port {
+            cfg.media_port = first_free_port(DEFAULT_MEDIA_PORT, &[cfg.control_port]);
+        }
+        if cfg.file_port == 0
+            || cfg.file_port == cfg.control_port
+            || cfg.file_port == cfg.media_port
+        {
+            cfg.file_port =
+                first_free_port(DEFAULT_FILE_PORT, &[cfg.control_port, cfg.media_port]);
         }
         cfg
     }
 
     pub fn save(&self) -> std::io::Result<()> {
         std::fs::create_dir_all(&self.data_dir)?;
+        let clean = |s: &str| s.replace(['\r', '\n'], " ");
+        let downloads = self.downloads_dir.display().to_string();
         let content = format!(
             "# Remo Host Configuration\n\
              device_id={}\n\
@@ -128,8 +175,8 @@ impl HostConfig {
              capture_fps={}\n\
              default_bitrate_kbps={}\n\
              downloads_dir={}\n",
-            self.device_id,
-            self.device_name,
+            clean(&self.device_id),
+            clean(&self.device_name),
             self.control_port,
             self.media_port,
             self.file_port,
@@ -138,12 +185,78 @@ impl HostConfig {
             self.check_updates,
             self.capture_fps,
             self.default_bitrate_kbps,
-            self.downloads_dir.display()
+            clean(&downloads)
         );
-        std::fs::write(self.data_dir.join("host.conf"), content)
+        let target = self.data_dir.join("host.conf");
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = self
+            .data_dir
+            .join(format!("host.conf.{}.{seq}.tmp", std::process::id()));
+        std::fs::write(&tmp, content)?;
+        std::fs::rename(&tmp, target).inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })
     }
 
     pub fn peers_path(&self) -> PathBuf {
         self.data_dir.join("peers.tsv")
+    }
+}
+
+fn first_free_port(preferred: u16, used: &[u16]) -> u16 {
+    if !used.contains(&preferred) {
+        return preferred;
+    }
+    let mut cand = preferred.saturating_add(1);
+    while used.contains(&cand) || cand == 0 {
+        cand = cand.wrapping_add(1);
+    }
+    cand
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn concurrent_saves_use_unique_temp_files() {
+        let dir = std::env::temp_dir().join(format!("remo_cfg_save_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let base = HostConfig::load_or_create(Some(&dir));
+        let mut handles = Vec::new();
+        for i in 0..8u32 {
+            let mut cfg = base.clone();
+            cfg.capture_fps = 30 + i * 10;
+            handles.push(std::thread::spawn(move || {
+                for _ in 0..10 {
+                    cfg.save().unwrap();
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        assert!(dir.join("host.conf").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn default_data_dir_matches_project_dirs_and_honors_downloads_dir() {
+        let proj = ProjectDirs::from("dev", "Remo", "Remo").unwrap();
+        assert_eq!(HostConfig::default_data_dir(), proj.data_local_dir());
+
+        let dir = std::env::temp_dir().join(format!("remo_cfg_dl_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let custom_dl = dir.join("CustomDownloads");
+        std::fs::write(
+            dir.join("host.conf"),
+            format!("device_id=abc\ndownloads_dir={}\n", custom_dl.display()),
+        )
+        .unwrap();
+        let cfg = HostConfig::load_or_create(Some(&dir));
+        assert_eq!(cfg.device_id, "abc");
+        assert_eq!(cfg.downloads_dir, custom_dl);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

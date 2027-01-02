@@ -10,6 +10,7 @@ remo-crypto.workspace = true
 remo-transport.workspace = true
 clap.workspace = true
 tokio.workspace = true
+socket2.workspace = true
 tokio-rustls.workspace = true
 rustls-pki-types.workspace = true
 rand.workspace = true
