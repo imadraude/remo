@@ -162,6 +162,22 @@ Section "Правила Windows Firewall (рекомендовано)" SecFirewa
   nsExec::ExecToLog 'netsh advfirewall firewall add rule name="Remo mDNS (UDP 5353)" dir=in action=allow protocol=UDP localport=5353 program="$INSTDIR\${APP_EXE}" profile=private,domain'
 SectionEnd
 
+Section /o "Підвищений автозапуск (для вікон UAC / адмін-ігор)" SecElevatedAutostart
+  DetailPrint "Реєстрація задачі Task Scheduler (RL HIGHEST)..."
+  nsExec::ExecToLog '"$INSTDIR\${APP_EXE}" --enable-elevated-autostart'
+  Pop $0
+  ${If} $0 == 0
+    ; Прибираємо звичайний автозапуск у 64- і 32-бітних гілках, щоб уникнути подвійного старту при вході.
+    SetRegView 64
+    DeleteRegValue HKLM "${RUN_KEY}" "RemoHost"
+    SetRegView 32
+    DeleteRegValue HKLM "${RUN_KEY}" "RemoHost"
+    SetRegView 64
+  ${Else}
+    DetailPrint "Не вдалося зареєструвати задачу Task Scheduler (код $0)."
+  ${EndIf}
+SectionEnd
+
 Section "Автозапуск разом із Windows" SecAutostart
   SetRegView 64
   SectionGetFlags ${SecElevatedAutostart} $0
@@ -194,22 +210,6 @@ Section "Автозапуск разом із Windows" SecAutostart
       DeleteRegValue HKLM "${RUN_KEY}" "RemoHost"
       SetRegView 64
     ${EndIf}
-  ${EndIf}
-SectionEnd
-
-Section /o "Підвищений автозапуск (для вікон UAC / адмін-ігор)" SecElevatedAutostart
-  DetailPrint "Реєстрація задачі Task Scheduler (RL HIGHEST)..."
-  nsExec::ExecToLog '"$INSTDIR\${APP_EXE}" --enable-elevated-autostart'
-  Pop $0
-  ${If} $0 == 0
-    ; Прибираємо звичайний автозапуск у 64- і 32-бітних гілках, щоб уникнути подвійного старту при вході.
-    SetRegView 64
-    DeleteRegValue HKLM "${RUN_KEY}" "RemoHost"
-    SetRegView 32
-    DeleteRegValue HKLM "${RUN_KEY}" "RemoHost"
-    SetRegView 64
-  ${Else}
-    DetailPrint "Не вдалося зареєструвати задачу Task Scheduler (код $0)."
   ${EndIf}
 SectionEnd
 
